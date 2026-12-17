@@ -57,18 +57,27 @@ class ToolbarBridge final : public ITfInputProcessorProfileActivationSink {
         if (self && msg == WM_TIMER && w == 1) {
             bool visible = false;
             { std::lock_guard<std::mutex> guard(self->updateMutex); visible = self->update.visible; }
-            if (visible && !self->closing && IsSuppressedWindow(GetForegroundWindow())) {
-                self->suppressedByWindow = true;
-                self->Notify(2, 0);
+            auto isOwnActive = [&]() -> bool {
+                if (!self->profiles) return false;
+                TF_INPUTPROCESSORPROFILE active{};
+                return self->profiles->GetActiveProfile(GUID_TFCAT_TIP_KEYBOARD, &active) == S_OK &&
+                    active.dwProfileType == TF_PROFILETYPE_INPUTPROCESSOR && active.langid == 0x0804 &&
+                    active.clsid == VoiceClsid && active.guidProfile == VoiceProfile;
+            };
+            if (visible && !self->closing) {
+                if (IsSuppressedWindow(GetForegroundWindow())) {
+                    self->suppressedByWindow = true;
+                    self->Notify(2, 0);
+                } else if (self->profiles && !isOwnActive()) {
+                    // 兜底核验：切换到搜狗/英文/微软拼音等输入法时，即使后台无焦点线程漏收 OnActivated，
+                    // 也立即隐藏悬浮条并停麦，防止与其他输入法状态栏同屏重叠。
+                    self->suppressedByWindow = false;
+                    self->Notify(2, 0);
+                }
             } else if (!visible && self->suppressedByWindow && !self->closing && !IsSuppressedWindow(GetForegroundWindow())) {
                 self->suppressedByWindow = false;
-                if (self->profiles) {
-                    TF_INPUTPROCESSORPROFILE active{};
-                    if (self->profiles->GetActiveProfile(GUID_TFCAT_TIP_KEYBOARD, &active) == S_OK &&
-                        active.dwProfileType == TF_PROFILETYPE_INPUTPROCESSOR && active.langid == 0x0804 &&
-                        active.clsid == VoiceClsid && active.guidProfile == VoiceProfile) {
-                        self->Notify(2, 1);
-                    }
+                if (isOwnActive()) {
+                    self->Notify(2, 1);
                 }
             }
             return 0;
@@ -144,7 +153,7 @@ public:
         if (!RegisterClassW(&cls)) return false;
         registered = true;
         dispatcher = CreateWindowExW(0, cls.lpszClassName, L"", 0, 0, 0, 0, 0, HWND_MESSAGE, nullptr, ModuleInstance, this);
-        if (!dispatcher || !SetTimer(dispatcher, 1, 500, nullptr) || !toolbar.Create(ModuleInstance,
+        if (!dispatcher || !SetTimer(dispatcher, 1, 250, nullptr) || !toolbar.Create(ModuleInstance,
             [](void* ctx) { auto* self = static_cast<ToolbarBridge*>(ctx); self->Notify(1, 0); },
             this,
             [](void* ctx) { auto* self = static_cast<ToolbarBridge*>(ctx); self->Notify(3, 0); },

@@ -376,29 +376,63 @@ public:
         return hr;
     }
 
+    static bool IsHexChar(wchar_t ch) {
+        return (ch >= L'0' && ch <= L'9') || (ch >= L'a' && ch <= L'f') || (ch >= L'A' && ch <= L'F');
+    }
+
+    static bool IsValidPackageId(const std::wstring& id) {
+        // 兼容历史 64 位 SHA-256 目录，同时支持新版 `v<x.y.z>-<8..16位hex>` 目录。
+        if (id.size() == 64) {
+            for (wchar_t ch : id) {
+                if (!IsHexChar(ch)) return false;
+            }
+            return true;
+        }
+        if (id.size() < 12 || id[0] != L'v') return false;
+        const size_t dash = id.find(L'-');
+        if (dash == std::wstring::npos || dash <= 1 || dash > 25) return false;
+        const std::wstring ver = id.substr(1, dash - 1);
+        const std::wstring shortId = id.substr(dash + 1);
+        if (shortId.size() < 8 || shortId.size() > 16) return false;
+        for (wchar_t ch : shortId) {
+            if (!IsHexChar(ch)) return false;
+        }
+        size_t pos = 0;
+        while (pos < ver.size()) {
+            size_t dot = ver.find(L'.', pos);
+            size_t end = (dot == std::wstring::npos) ? ver.size() : dot;
+            if (end == pos) return false;
+            for (size_t i = pos; i < end; ++i) {
+                if (ver[i] < L'0' || ver[i] > L'9') return false;
+            }
+            if (dot == std::wstring::npos) break;
+            pos = dot + 1;
+            if (pos == ver.size()) return false;
+        }
+        return true;
+    }
+
     HRESULT ValidateInstall(const std::wstring& dll, const std::wstring* host) override {
         if (!LocalPath(dll) || !AbsoluteFile(dll) || (host && (!LocalPath(*host) || !AbsoluteFile(*host)))) return E_INVALIDARG;
         std::wstring programFiles;
         HRESULT hr = NativeProgramFiles(programFiles);
         if (FAILED(hr) || programFiles.empty()) return FAILED(hr) ? hr : E_FAIL;
         std::wstring prefix = StandaloneInstallRoot(programFiles) + L"\\";
+        if (dll.size() <= prefix.size() || !Equal(dll.substr(0, prefix.size()), prefix)) return E_ACCESSDENIED;
 
+        std::wstring packageId;
         bool archMatched = false;
         for (const wchar_t* archFolder : ValidArchFolders) {
             std::wstring suffix = std::wstring(L"\\") + archFolder + L"\\" + StandaloneIdentity::DllFileName;
-            if (dll.size() == prefix.size() + 64 + suffix.size() &&
-                Equal(dll.substr(0, prefix.size()), prefix) &&
-                Equal(dll.substr(prefix.size() + 64), suffix)) {
+            if (dll.size() > prefix.size() + suffix.size() &&
+                Equal(dll.substr(dll.size() - suffix.size()), suffix)) {
+                packageId = dll.substr(prefix.size(), dll.size() - prefix.size() - suffix.size());
                 archMatched = true;
                 break;
             }
         }
         if (!archMatched) return E_ACCESSDENIED;
-
-        for (size_t i = prefix.size(); i < prefix.size() + 64; ++i) {
-            if (!((dll[i] >= L'0' && dll[i] <= L'9') || (dll[i] >= L'a' && dll[i] <= L'f') || (dll[i] >= L'A' && dll[i] <= L'F')))
-                return E_INVALIDARG;
-        }
+        if (!IsValidPackageId(packageId)) return E_INVALIDARG;
 
         std::wstring part = dll;
         while (part.size() >= programFiles.size()) {

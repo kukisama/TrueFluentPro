@@ -1,0 +1,589 @@
+// 用量统计页签（今日/7天/30天 + 概览/每日趋势/小时分布/统计分布/会话记录与原文分页）
+
+import { ScrollView } from "std-widgets.slint";
+import { BarItem, DistItem, SessionRow, UtteranceRow } from "models.slint";
+import {
+    Palette, ImeCard, ImeRule, ImeButton, ImeIconButton, SheetTabButton,
+    RangeButton, ImeBanner, ImeExpander, ImeBarChart, ImeDistList
+} from "widgets.slint";
+
+component MetricCard inherits ImeCard {
+    in property <string> title;
+    in property <string> value;
+    in property <string> unit: "";
+    in property <string> note;
+    in property <string> compare: "";
+    in property <bool> compare-up: false;
+    in property <bool> primary: false;
+
+    VerticalLayout {
+        padding: 16px;
+        spacing: 6px;
+
+        Text {
+            text: root.title;
+            font-size: 11px;
+            color: Palette.muted;
+        }
+
+        HorizontalLayout {
+            spacing: 4px;
+            alignment: start;
+
+            Text {
+                text: root.value;
+                font-size: 24px;
+                font-weight: 600;
+                color: root.primary ? Palette.blue : Palette.ink;
+                vertical-alignment: bottom;
+            }
+
+            if root.unit != "": Text {
+                text: root.unit;
+                font-size: 12px;
+                color: Palette.muted;
+                vertical-alignment: bottom;
+            }
+        }
+
+        Text {
+            text: root.note;
+            font-size: 11px;
+            color: Palette.muted;
+            wrap: word-wrap;
+        }
+
+        if root.compare != "": Text {
+            text: root.compare;
+            font-size: 11px;
+            color: root.compare-up ? Palette.blue : Palette.muted;
+        }
+    }
+}
+
+export component UsageTab inherits VerticalLayout {
+    in-out property <int> current-days: 7;
+    in-out property <int> selected-sheet: 0;
+    in property <string> range-caption: "最近 7 天 · 含今日";
+    in property <string> status-banner: "";
+    in property <bool> status-is-error: false;
+    in property <bool> report-ready: false;
+    in property <string> footer-status: "只读查询 · 不影响正在进行的语音输入";
+
+    // Sheet 0: 概览
+    in property <string> chars-value: "0";
+    in property <string> chars-compare: "";
+    in property <bool> chars-up: false;
+    in property <string> duration-value: "0 秒";
+    in property <string> duration-compare: "";
+    in property <bool> duration-up: false;
+    in property <string> sessions-value: "0";
+    in property <string> sessions-compare: "";
+    in property <bool> sessions-up: false;
+    in property <string> utterances-value: "0";
+    in property <string> compare-caption: "";
+    in property <string> active-days-text: "0 / 7 天";
+    in property <string> longest-streak-text: "0 天";
+    in property <string> daily-avg-text: "0.0 字";
+
+    // Sheet 1: 每日趋势
+    in property <string> daily-peak-label: "最高 0 字 / 天";
+    in property <string> daily-streak-runs-text: "0 天 · 0 段";
+    in property <[BarItem]> daily-bars;
+    in property <bool> daily-show-top-values: true;
+
+    // Sheet 2: 小时分布
+    in-out property <bool> hourly-by-sentences: false;
+    in property <[BarItem]> hourly-bars;
+    in property <string> hourly-peak-hint: "";
+
+    // Sheet 3: 统计分布
+    in property <[DistItem]> length-buckets;
+    in property <[DistItem]> outcome-buckets;
+
+    // Sheet 4: 会话记录与原文抽屉
+    in property <string> sessions-count-label: "共 0 条";
+    in property <[SessionRow]> sessions;
+    in property <string> selected-session-id: "";
+    in property <string> selected-session-created: "";
+    in property <string> session-text-status: "";
+    in property <[UtteranceRow]> session-utterances;
+    in property <bool> session-has-more: false;
+
+    callback days-changed(int);
+    callback refresh-clicked();
+    callback hourly-mode-changed(bool);
+    callback session-clicked(string, string);
+    callback reload-session-text();
+    callback load-more-session-text();
+
+    spacing: 0px;
+
+    // 固定页头 + 日期范围 + 5 个子页签
+    VerticalLayout {
+        padding-left: 24px;
+        padding-right: 24px;
+        padding-top: 20px;
+        padding-bottom: 14px;
+        spacing: 14px;
+
+        HorizontalLayout {
+            alignment: space-between;
+
+            VerticalLayout {
+                spacing: 4px;
+
+                Text {
+                    text: "语音输入用量";
+                    font-size: 24px;
+                    font-weight: 600;
+                    color: Palette.ink;
+                }
+
+                Text {
+                    text: root.range-caption;
+                    font-size: 13px;
+                    color: Palette.muted;
+                }
+            }
+
+            HorizontalLayout {
+                spacing: 6px;
+                alignment: end;
+
+                RangeButton {
+                    label: "今日";
+                    selected: root.current-days == 1;
+                    clicked => { root.current-days = 1; root.days-changed(1); }
+                }
+                RangeButton {
+                    label: "7 天";
+                    selected: root.current-days == 7;
+                    clicked => { root.current-days = 7; root.days-changed(7); }
+                }
+                RangeButton {
+                    label: "30 天";
+                    selected: root.current-days == 30;
+                    clicked => { root.current-days = 30; root.days-changed(30); }
+                }
+                ImeIconButton {
+                    text: "↻";
+                    clicked => { root.refresh-clicked(); }
+                }
+            }
+        }
+
+        HorizontalLayout {
+            spacing: 8px;
+
+            SheetTabButton {
+                horizontal-stretch: 1;
+                label: "概览";
+                active: root.selected-sheet == 0;
+                clicked => { root.selected-sheet = 0; }
+            }
+            SheetTabButton {
+                horizontal-stretch: 1;
+                label: "每日趋势";
+                active: root.selected-sheet == 1;
+                clicked => { root.selected-sheet = 1; }
+            }
+            SheetTabButton {
+                horizontal-stretch: 1;
+                label: "小时分布";
+                active: root.selected-sheet == 2;
+                clicked => { root.selected-sheet = 2; }
+            }
+            SheetTabButton {
+                horizontal-stretch: 1;
+                label: "统计分布";
+                active: root.selected-sheet == 3;
+                clicked => { root.selected-sheet = 3; }
+            }
+            SheetTabButton {
+                horizontal-stretch: 1;
+                label: "会话记录";
+                active: root.selected-sheet == 4;
+                clicked => { root.selected-sheet = 4; }
+            }
+        }
+
+        if root.status-banner != "": ImeBanner {
+            text: root.status-banner;
+            kind: root.status-is-error ? 2 : 0;
+        }
+    }
+
+    scroll := ScrollView {
+        vertical-stretch: 1;
+
+        VerticalLayout {
+            width: scroll.visible-width;
+            padding-left: 24px;
+            padding-right: 24px;
+            padding-bottom: 24px;
+            spacing: 16px;
+            alignment: start;
+
+            // ==================== Sheet 0: 概览 ====================
+            if root.report-ready && root.selected-sheet == 0: VerticalLayout {
+                spacing: 14px;
+
+                HorizontalLayout {
+                    spacing: 12px;
+
+                    MetricCard {
+                        horizontal-stretch: 1;
+                        title: "识别定稿字数";
+                        value: root.chars-value;
+                        unit: "字";
+                        note: "按定稿当天统计";
+                        compare: root.chars-compare;
+                        compare-up: root.chars-up;
+                        primary: true;
+                    }
+                    MetricCard {
+                        horizontal-stretch: 1;
+                        title: "录音时长";
+                        value: root.duration-value;
+                        note: "按会话创建日归属";
+                        compare: root.duration-compare;
+                        compare-up: root.duration-up;
+                    }
+                    MetricCard {
+                        horizontal-stretch: 1;
+                        title: "启动会话";
+                        value: root.sessions-value;
+                        unit: "次";
+                        note: "含未开始录音的连接";
+                        compare: root.sessions-compare;
+                        compare-up: root.sessions-up;
+                    }
+                    MetricCard {
+                        horizontal-stretch: 1;
+                        title: "识别定稿句数";
+                        value: root.utterances-value;
+                        unit: "句";
+                        note: "不含临时识别结果";
+                    }
+                }
+
+                if root.compare-caption != "": Text {
+                    text: root.compare-caption;
+                    font-size: 11px;
+                    color: Palette.muted;
+                }
+
+                ImeCard {
+                    HorizontalLayout {
+                        padding: 20px;
+                        spacing: 16px;
+
+                        VerticalLayout {
+                            horizontal-stretch: 1;
+                            spacing: 6px;
+                            Text { text: "活跃日"; font-size: 11px; color: Palette.muted; }
+                            Text { text: root.active-days-text; font-size: 20px; font-weight: 600; color: Palette.ink; }
+                        }
+                        VerticalLayout {
+                            horizontal-stretch: 1;
+                            spacing: 6px;
+                            Text { text: "最长连续"; font-size: 11px; color: Palette.muted; }
+                            Text { text: root.longest-streak-text; font-size: 20px; font-weight: 600; color: Palette.ink; }
+                        }
+                        VerticalLayout {
+                            horizontal-stretch: 1;
+                            spacing: 6px;
+                            Text { text: "日均定稿"; font-size: 11px; color: Palette.muted; }
+                            Text { text: root.daily-avg-text; font-size: 20px; font-weight: 600; color: Palette.ink; }
+                        }
+                    }
+                }
+
+                ImeExpander {
+                    title: "统计口径";
+
+                    VerticalLayout {
+                        spacing: 6px;
+
+                        Text {
+                            text: "1. 定稿包含识别确认的句子及手动停止收尾时保存的末句，不含临时识别结果。字数采用可见字素簇计数，不含空白与标点。";
+                            font-size: 12px;
+                            color: Palette.muted;
+                            wrap: word-wrap;
+                        }
+                        Text {
+                            text: "2. 字数、句数按定稿本地日期归属；录音时长和会话数按会话创建日归属，跨午夜不拆分。";
+                            font-size: 12px;
+                            color: Palette.muted;
+                            wrap: word-wrap;
+                        }
+                        Text {
+                            text: "3. 关闭原文保存仍统计全部维度；汇总查询不读取正文，已授权保存的历史原文可在「会话记录」页签点选查看。";
+                            font-size: 12px;
+                            color: Palette.muted;
+                            wrap: word-wrap;
+                        }
+                    }
+                }
+            }
+
+            // ==================== Sheet 1: 每日趋势 ====================
+            if root.report-ready && root.selected-sheet == 1: ImeCard {
+                VerticalLayout {
+                    padding: 20px;
+                    spacing: 16px;
+
+                    HorizontalLayout {
+                        alignment: space-between;
+                        Text { text: "每日定稿产出"; font-size: 17px; font-weight: 600; color: Palette.ink; }
+                        Text { text: root.daily-peak-label; font-size: 12px; color: Palette.muted; vertical-alignment: center; }
+                    }
+
+                    Rectangle {
+                        border-radius: 8px;
+                        background: Palette.page-bg;
+
+                        HorizontalLayout {
+                            padding: 12px;
+                            spacing: 16px;
+
+                            VerticalLayout {
+                                horizontal-stretch: 1;
+                                spacing: 4px;
+                                Text { text: "有字的日子"; font-size: 11px; color: Palette.muted; }
+                                Text { text: root.active-days-text; font-size: 16px; font-weight: 600; color: Palette.ink; }
+                            }
+                            VerticalLayout {
+                                horizontal-stretch: 1;
+                                spacing: 4px;
+                                Text { text: "选区最长连续"; font-size: 11px; color: Palette.muted; }
+                                Text { text: root.daily-streak-runs-text; font-size: 16px; font-weight: 600; color: Palette.ink; }
+                            }
+                            VerticalLayout {
+                                horizontal-stretch: 1;
+                                spacing: 4px;
+                                Text { text: "日均定稿产出"; font-size: 11px; color: Palette.muted; }
+                                Text { text: root.daily-avg-text; font-size: 16px; font-weight: 600; color: Palette.ink; }
+                            }
+                        }
+                    }
+
+                    ImeBarChart {
+                        items: root.daily-bars;
+                        show-top-values: root.daily-show-top-values;
+                        bar-height: 132px;
+                        default-hint: "按定稿时记录的本地日期 · 无记录日期以零展示 · 悬停柱体查看每日详情";
+                    }
+                }
+            }
+
+            // ==================== Sheet 2: 小时分布 ====================
+            if root.report-ready && root.selected-sheet == 2: ImeCard {
+                VerticalLayout {
+                    padding: 20px;
+                    spacing: 14px;
+
+                    HorizontalLayout {
+                        alignment: space-between;
+
+                        VerticalLayout {
+                            spacing: 4px;
+                            Text { text: "一天里，何时表达最多"; font-size: 17px; font-weight: 600; color: Palette.ink; }
+                            Text { text: "24 小时定稿分布 · 每条记录自己的本地时间"; font-size: 11px; color: Palette.muted; }
+                        }
+
+                        HorizontalLayout {
+                            spacing: 6px;
+                            RangeButton {
+                                label: "按字数";
+                                selected: !root.hourly-by-sentences;
+                                clicked => { root.hourly-by-sentences = false; root.hourly-mode-changed(false); }
+                            }
+                            RangeButton {
+                                label: "按句数";
+                                selected: root.hourly-by-sentences;
+                                clicked => { root.hourly-by-sentences = true; root.hourly-mode-changed(true); }
+                            }
+                        }
+                    }
+
+                    ImeBarChart {
+                        items: root.hourly-bars;
+                        show-top-values: false;
+                        bar-height: 110px;
+                        default-hint: root.hourly-peak-hint;
+                    }
+                }
+            }
+
+            // ==================== Sheet 3: 统计分布 ====================
+            if root.report-ready && root.selected-sheet == 3: HorizontalLayout {
+                spacing: 16px;
+
+                ImeCard {
+                    horizontal-stretch: 1;
+                    VerticalLayout {
+                        padding: 20px;
+                        spacing: 12px;
+                        VerticalLayout {
+                            spacing: 4px;
+                            Text { text: "表达的长度"; font-size: 16px; font-weight: 600; color: Palette.ink; }
+                            Text { text: "所选日期定稿 · 按保存的字素数分组"; font-size: 11px; color: Palette.muted; }
+                        }
+                        ImeDistList { items: root.length-buckets; }
+                    }
+                }
+
+                ImeCard {
+                    horizontal-stretch: 1;
+                    VerticalLayout {
+                        padding: 20px;
+                        spacing: 12px;
+                        VerticalLayout {
+                            spacing: 4px;
+                            Text { text: "会话如何结束"; font-size: 16px; font-weight: 600; color: Palette.ink; }
+                            Text { text: "按创建日 · 未完成与异常中断独立保留"; font-size: 11px; color: Palette.muted; }
+                        }
+                        ImeDistList { items: root.outcome-buckets; }
+                    }
+                }
+            }
+
+            // ==================== Sheet 4: 会话记录 ====================
+            if root.report-ready && root.selected-sheet == 4: ImeCard {
+                VerticalLayout {
+                    padding: 20px;
+                    spacing: 10px;
+
+                    HorizontalLayout {
+                        alignment: space-between;
+                        Text { text: "会话记录"; font-size: 16px; font-weight: 600; color: Palette.ink; }
+                        Text { text: root.sessions-count-label; font-size: 11px; color: Palette.muted; vertical-alignment: center; }
+                    }
+
+                    // 表头
+                    Rectangle {
+                        height: 34px;
+                        border-radius: 6px;
+                        background: Palette.page-bg;
+
+                        HorizontalLayout {
+                            padding-left: 12px;
+                            padding-right: 12px;
+                            spacing: 8px;
+
+                            Text { horizontal-stretch: 16; text: "会话创建时间"; font-size: 11px; font-weight: 600; color: Palette.muted; vertical-alignment: center; }
+                            Text { horizontal-stretch: 10; text: "定稿字数"; font-size: 11px; font-weight: 600; color: Palette.muted; vertical-alignment: center; }
+                            Text { horizontal-stretch: 10; text: "定稿句数"; font-size: 11px; font-weight: 600; color: Palette.muted; vertical-alignment: center; }
+                            Text { horizontal-stretch: 13; text: "归属录音时长"; font-size: 11px; font-weight: 600; color: Palette.muted; vertical-alignment: center; }
+                            Text { horizontal-stretch: 14; text: "状态"; font-size: 11px; font-weight: 600; color: Palette.muted; vertical-alignment: center; }
+                        }
+                    }
+
+                    if root.sessions.length == 0: Text {
+                        text: "暂无会话记录";
+                        font-size: 13px;
+                        color: Palette.muted;
+                    }
+
+                    for row in root.sessions: VerticalLayout {
+                        spacing: 0px;
+
+                        Rectangle {
+                            min-height: 42px;
+                            background: row.is-selected ? Palette.selected-bg : (row-ta.has-hover ? Palette.hover-bg : transparent);
+
+                            HorizontalLayout {
+                                padding-left: 12px;
+                                padding-right: 12px;
+                                padding-top: 8px;
+                                padding-bottom: 8px;
+                                spacing: 8px;
+
+                                Text { horizontal-stretch: 16; text: row.created-display; font-size: 12px; color: Palette.ink; vertical-alignment: center; }
+                                Text { horizontal-stretch: 10; text: row.characters-text; font-size: 12px; color: Palette.ink; vertical-alignment: center; }
+                                Text { horizontal-stretch: 10; text: row.utterances-text; font-size: 12px; color: Palette.ink; vertical-alignment: center; }
+                                Text { horizontal-stretch: 13; text: row.duration-text; font-size: 12px; color: Palette.ink; vertical-alignment: center; }
+                                Text { horizontal-stretch: 14; text: row.state-label; font-size: 12px; color: Palette.ink; vertical-alignment: center; }
+                            }
+
+                            row-ta := TouchArea {
+                                mouse-cursor: pointer;
+                                clicked => { root.session-clicked(row.session-id, row.created-full); }
+                            }
+                        }
+
+                        // 选中会话的内联原文抽屉
+                        if row.is-selected: Rectangle {
+                            background: Palette.page-bg;
+                            border-radius: 8px;
+
+                            VerticalLayout {
+                                padding: 14px;
+                                spacing: 10px;
+
+                                HorizontalLayout {
+                                    alignment: space-between;
+                                    Text {
+                                        text: "识别原文 · 创建于 " + root.selected-session-created;
+                                        font-size: 13px;
+                                        font-weight: 600;
+                                        color: Palette.ink;
+                                        vertical-alignment: center;
+                                    }
+                                    ImeIconButton {
+                                        text: "↻";
+                                        clicked => { root.reload-session-text(); }
+                                    }
+                                }
+
+                                if root.session-text-status != "": Text {
+                                    text: root.session-text-status;
+                                    font-size: 12px;
+                                    color: Palette.muted;
+                                    wrap: word-wrap;
+                                }
+
+                                for utt in root.session-utterances: Rectangle {
+                                    border-radius: 8px;
+                                    border-width: 1px;
+                                    border-color: Palette.line;
+                                    background: Palette.card-bg;
+
+                                    VerticalLayout {
+                                        padding: 10px;
+                                        spacing: 4px;
+
+                                        Text {
+                                            text: utt.meta;
+                                            font-size: 11px;
+                                            color: Palette.muted;
+                                        }
+                                        Text {
+                                            text: utt.body;
+                                            font-size: 13px;
+                                            color: utt.is-missing ? Palette.muted : Palette.ink;
+                                            wrap: word-wrap;
+                                        }
+                                    }
+                                }
+
+                                if root.session-has-more: HorizontalLayout {
+                                    alignment: start;
+                                    ImeButton {
+                                        text: "下一批（最多 100 句）";
+                                        compact: true;
+                                        clicked => { root.load-more-session-text(); }
+                                    }
+                                }
+                            }
+                        }
+
+                        ImeRule {}
+                    }
+                }
+            }
+        }
+    }
+}

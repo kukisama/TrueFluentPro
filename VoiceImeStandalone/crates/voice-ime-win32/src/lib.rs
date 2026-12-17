@@ -14,7 +14,7 @@ pub mod pipe_server;
 pub mod toolbar_ffi;
 
 pub use installer::{
-    execute_elevated_worker_from_cli, InstallOperationResult, InstallStateSummary,
+    execute_elevated_worker_from_cli, DeployedFileInfo, InstallOperationResult, InstallStateSummary,
     RegistrationStateKind, VoiceImeInstaller,
 };
 pub use locks::{ExclusiveFileLock, HostReceipt, MaintenanceGate};

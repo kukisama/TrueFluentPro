@@ -1,0 +1,58 @@
+// 译见pro 独立语音输入法工具窗数据模型（与 voice-ime-controller 1:1 对齐）
+
+export struct SubscriptionRow {
+    id: string,
+    name: string,
+    endpoint: string,
+    region: string,
+    cloud-label: string,
+    masked-key: string,
+    is-active: bool,
+    is-china: bool,
+}
+
+export struct BarItem {
+    label: string,
+    top-value: string,
+    ratio: float,
+    has-value: bool,
+    tooltip: string,
+}
+
+export struct DistItem {
+    label: string,
+    value-text: string,
+    ratio: float,
+}
+
+export struct SessionRow {
+    session-id: string,
+    created-display: string,
+    created-full: string,
+    characters-text: string,
+    utterances-text: string,
+    duration-text: string,
+    state-label: string,
+    is-selected: bool,
+}
+
+export struct UtteranceRow {
+    meta: string,
+    body: string,
+    is-missing: bool,
+}
+
+export struct DeployedFileRow {
+    name: string,
+    status-text: string,
+    exists: bool,
+    size-text: string,
+    modified-text: string,
+}
+
+export struct MdBlockRow {
+    // 0=H1, 1=H2, 2=H3, 3=Bullet, 4=Rule, 5=Paragraph, 6=Code
+    kind: int,
+    prefix: string,
+    text: string,
+}

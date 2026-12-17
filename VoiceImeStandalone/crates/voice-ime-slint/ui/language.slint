@@ -1,0 +1,159 @@
+// 语言与翻译页签（识别语言 / 翻译后输入开关 / 目标语言）
+
+import { ScrollView } from "std-widgets.slint";
+import { Palette, ImeCard, ImeRule, ImeButton, ImeToggle, ImeSelect } from "widgets.slint";
+
+export component LanguageTab inherits VerticalLayout {
+    in property <[string]> source-options;
+    in-out property <int> source-index: 0;
+    in-out property <bool> enable-translation: false;
+    in property <[string]> target-options;
+    in-out property <int> target-index: 0;
+    in property <string> save-status: "正在读取语言配置…";
+    in property <bool> show-retry: false;
+
+    callback language-changed();
+    callback reload-clicked();
+    callback retry-save-clicked();
+
+    spacing: 0px;
+
+    VerticalLayout {
+        padding-left: 24px;
+        padding-right: 24px;
+        padding-top: 20px;
+        padding-bottom: 10px;
+        spacing: 4px;
+
+        Text {
+            text: "语言与翻译";
+            font-size: 24px;
+            font-weight: 600;
+            color: Palette.ink;
+        }
+
+        Text {
+            text: "修改后自动保存，下次录音生效";
+            font-size: 13px;
+            color: Palette.muted;
+        }
+    }
+
+    scroll := ScrollView {
+        vertical-stretch: 1;
+
+        VerticalLayout {
+            width: scroll.visible-width;
+            padding-left: 24px;
+            padding-right: 24px;
+            padding-top: 10px;
+            padding-bottom: 24px;
+            spacing: 16px;
+            alignment: start;
+
+            ImeCard {
+                VerticalLayout {
+                    padding: 20px;
+                    spacing: 10px;
+
+                    Text {
+                        text: "识别语言";
+                        font-size: 17px;
+                        font-weight: 600;
+                        color: Palette.ink;
+                    }
+
+                    Text {
+                        text: "你将使用什么语言说话";
+                        font-size: 13px;
+                        color: Palette.muted;
+                    }
+
+                    ImeSelect {
+                        model: root.source-options;
+                        current-index <=> root.source-index;
+                        selected(_) => { root.language-changed(); }
+                    }
+                }
+            }
+
+            ImeCard {
+                VerticalLayout {
+                    padding: 20px;
+                    spacing: 12px;
+
+                    HorizontalLayout {
+                        spacing: 12px;
+                        alignment: space-between;
+
+                        VerticalLayout {
+                            horizontal-stretch: 1;
+                            spacing: 4px;
+
+                            Text {
+                                text: "翻译后输入";
+                                font-size: 17px;
+                                font-weight: 600;
+                                color: Palette.ink;
+                            }
+
+                            Text {
+                                text: "逐句翻译，只向目标窗口输入译文";
+                                font-size: 13px;
+                                color: Palette.muted;
+                            }
+                        }
+
+                        ImeToggle {
+                            checked <=> root.enable-translation;
+                            toggled(_) => { root.language-changed(); }
+                        }
+                    }
+
+                    ImeRule {}
+
+                    VerticalLayout {
+                        spacing: 6px;
+
+                        Text {
+                            text: "目标语言";
+                            font-size: 14px;
+                            font-weight: 500;
+                            color: Palette.ink;
+                        }
+
+                        ImeSelect {
+                            model: root.target-options;
+                            current-index <=> root.target-index;
+                            disabled: !root.enable-translation;
+                            selected(_) => { root.language-changed(); }
+                        }
+                    }
+
+                    Rectangle {
+                        border-radius: 8px;
+                        background: Palette.page-bg;
+
+                        HorizontalLayout {
+                            padding: 12px;
+
+                            Text {
+                                text: "关闭翻译时，直接流式输入识别原文。";
+                                font-size: 13px;
+                                color: Palette.blue;
+                                wrap: word-wrap;
+                            }
+                        }
+                    }
+                }
+            }
+
+            Text {
+                text: "复用微软 Speech 语音翻译能力（支持中国区 21V 与国际版 Global），无需额外配置大语言模型。";
+                font-size: 13px;
+                color: Palette.muted;
+                wrap: word-wrap;
+            }
+        }
+    }
+}

@@ -8,11 +8,12 @@ members = [
     "crates/voice-ime-controller",
     "crates/voice-ime-daemon",
     "crates/voice-ime-tauri",
+    "crates/voice-ime-slint",
 ]
 resolver = "2"
 
 [workspace.package]
-version = "1.0.0"
+version = "1.0.7"
 edition = "2021"
 license = "MIT"
 authors = ["TrueFluent Contributors"]

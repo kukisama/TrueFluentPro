@@ -1,0 +1,673 @@
+// VoiceImeWindowDesign 蓝白主题令牌与纯原生定制控件库（Slint software 后端多 DPI 自适应）
+
+import { ComboBox } from "std-widgets.slint";
+import { BarItem, DistItem } from "models.slint";
+
+export global Palette {
+    out property <color> ink: #132B49;
+    out property <color> ink-btn-hover: #25476F;
+    out property <color> close-hover: #C42B1C;
+    out property <color> pale-blue: #B8CEE9;
+    out property <color> pale-blue-dim: #9AB7DB;
+    out property <color> muted: #62758B;
+    out property <color> blue: #246BEB;
+    out property <color> blue-hover: #1B59CC;
+    out property <color> blue-pressed: #174CA9;
+    out property <color> hover-bg: #EAF1FD;
+    out property <color> selected-bg: #DCE8FC;
+    out property <color> range-selected-bg: #DFEBFF;
+    out property <color> disabled-bg: #EDF1F6;
+    out property <color> line: #E3EAF3;
+    out property <color> page-bg: #F3F7FC;
+    out property <color> card-bg: #FFFFFF;
+    out property <color> info-bg: #E7F0FE;
+    out property <color> error-bg: #FFF1EC;
+    out property <color> error-ink: #A54429;
+    out property <color> success-bg: #ECFDF3;
+    out property <color> success-ink: #157347;
+    out property <color> china-bg: #FFF4E5;
+    out property <color> china-ink: #9A5512;
+    out property <color> bar-track: #F1F5FB;
+    out property <color> bar-zero: #DCE5F0;
+    out property <color> dist-track: #EDF2FA;
+}
+
+export component ImeRule inherits Rectangle {
+    height: 1px;
+    background: Palette.line;
+}
+
+export component ImeCard inherits Rectangle {
+    background: Palette.card-bg;
+    border-color: Palette.line;
+    border-width: 1px;
+    border-radius: 12px;
+}
+
+export component ImeButton inherits Rectangle {
+    in property <string> text;
+    in property <bool> accent: false;
+    in property <bool> disabled: false;
+    in property <bool> compact: false;
+    in property <length> font-size: compact ? 12px : 14px;
+    callback clicked();
+
+    height: compact ? 32px : 40px;
+    vertical-stretch: 0;
+    border-radius: 8px;
+    border-width: 1px;
+    border-color: disabled ? Palette.line
+        : accent ? (ta.pressed ? Palette.blue-pressed : ta.has-hover ? Palette.blue-hover : Palette.blue)
+        : Palette.line;
+    background: disabled ? (accent ? Palette.line : Palette.disabled-bg)
+        : accent ? (ta.pressed ? Palette.blue-pressed : ta.has-hover ? Palette.blue-hover : Palette.blue)
+        : (ta.pressed ? Palette.selected-bg : ta.has-hover ? Palette.hover-bg : Palette.card-bg);
+
+    HorizontalLayout {
+        padding-left: compact ? 10px : 14px;
+        padding-right: compact ? 10px : 14px;
+        padding-top: compact ? 4px : 8px;
+        padding-bottom: compact ? 4px : 8px;
+        alignment: center;
+
+        Text {
+            text: root.text;
+            font-size: root.font-size;
+            font-weight: root.accent ? 600 : 500;
+            color: root.disabled ? Palette.muted : (root.accent ? #FFFFFF : Palette.ink);
+            vertical-alignment: center;
+            horizontal-alignment: center;
+        }
+    }
+
+    ta := TouchArea {
+        enabled: !root.disabled;
+        mouse-cursor: root.disabled ? default : pointer;
+        clicked => { root.clicked(); }
+    }
+}
+
+export component ImeLinkButton inherits Rectangle {
+    in property <string> text;
+    in property <bool> disabled: false;
+    callback clicked();
+
+    min-height: 28px;
+    background: ta.has-hover && !disabled ? Palette.hover-bg : transparent;
+    border-radius: 6px;
+
+    HorizontalLayout {
+        padding-left: 8px;
+        padding-right: 8px;
+        padding-top: 4px;
+        padding-bottom: 4px;
+        alignment: center;
+
+        Text {
+            text: root.text;
+            font-size: 12px;
+            color: root.disabled ? Palette.muted : Palette.blue;
+            vertical-alignment: center;
+        }
+    }
+
+    ta := TouchArea {
+        enabled: !root.disabled;
+        mouse-cursor: root.disabled ? default : pointer;
+        clicked => { root.clicked(); }
+    }
+}
+
+export component ImeIconButton inherits Rectangle {
+    in property <string> text: "↻";
+    in property <bool> disabled: false;
+    callback clicked();
+
+    width: 32px;
+    height: 32px;
+    border-radius: 8px;
+    background: !disabled && ta.pressed ? Palette.selected-bg
+        : !disabled && ta.has-hover ? Palette.hover-bg
+        : transparent;
+
+    Text {
+        text: root.text;
+        font-size: 15px;
+        color: root.disabled ? Palette.muted : Palette.ink;
+        horizontal-alignment: center;
+        vertical-alignment: center;
+    }
+
+    ta := TouchArea {
+        enabled: !root.disabled;
+        mouse-cursor: root.disabled ? default : pointer;
+        clicked => { root.clicked(); }
+    }
+}
+
+export component SidebarTabButton inherits Rectangle {
+    in property <string> glyph;
+    in property <bool> chart-icon: false;
+    in property <string> label;
+    in property <bool> active: false;
+    callback clicked();
+
+    height: 60px;
+    vertical-stretch: 0;
+    border-radius: 12px;
+    border-width: 1px;
+    border-color: active ? Palette.blue : Palette.line;
+    background: active ? (ta.pressed ? Palette.blue-pressed : ta.has-hover ? Palette.blue-hover : Palette.blue)
+        : (ta.pressed ? Palette.selected-bg : ta.has-hover ? Palette.hover-bg : Palette.card-bg);
+
+    HorizontalLayout {
+        padding-left: 14px;
+        padding-right: 12px;
+        spacing: 10px;
+        alignment: start;
+
+        if root.chart-icon: Rectangle {
+            width: 20px;
+            height: 20px;
+            y: (parent.height - self.height) / 2;
+
+            Rectangle {
+                x: 2px; y: 10px; width: 4px; height: 8px; border-radius: 1px;
+                background: root.active ? #FFFFFF : Palette.ink;
+            }
+            Rectangle {
+                x: 8px; y: 4px; width: 4px; height: 14px; border-radius: 1px;
+                background: root.active ? #FFFFFF : Palette.ink;
+            }
+            Rectangle {
+                x: 14px; y: 7px; width: 4px; height: 11px; border-radius: 1px;
+                background: root.active ? #FFFFFF : Palette.ink;
+            }
+        }
+
+        if !root.chart-icon: Text {
+            width: 20px;
+            text: root.glyph;
+            font-size: 15px;
+            font-weight: 700;
+            color: root.active ? #FFFFFF : Palette.ink;
+            horizontal-alignment: center;
+            vertical-alignment: center;
+        }
+
+        Text {
+            text: root.label;
+            font-size: 13px;
+            font-weight: 600;
+            color: root.active ? #FFFFFF : Palette.ink;
+            vertical-alignment: center;
+        }
+    }
+
+    ta := TouchArea {
+        mouse-cursor: pointer;
+        clicked => { root.clicked(); }
+    }
+}
+
+export component CaptionButton inherits Rectangle {
+    // 0=最小化, 1=最大化, 2=还原, 3=关闭
+    in property <int> icon-kind: 0;
+    in property <bool> is-close: false;
+    callback clicked();
+
+    width: 46px;
+    height: 38px;
+    background: ta.has-hover ? (is-close ? Palette.close-hover : Palette.ink-btn-hover) : transparent;
+
+    if root.icon-kind == 0: Path {
+        width: 10px;
+        height: 10px;
+        x: (parent.width - self.width) / 2;
+        y: (parent.height - self.height) / 2;
+        viewbox-x: 0;
+        viewbox-y: 0;
+        viewbox-width: 10;
+        viewbox-height: 10;
+        stroke: #FFFFFF;
+        stroke-width: 1.2px;
+        commands: "M 0 5 L 10 5";
+    }
+
+    if root.icon-kind == 1: Path {
+        width: 10px;
+        height: 10px;
+        x: (parent.width - self.width) / 2;
+        y: (parent.height - self.height) / 2;
+        viewbox-x: 0;
+        viewbox-y: 0;
+        viewbox-width: 10;
+        viewbox-height: 10;
+        stroke: #FFFFFF;
+        stroke-width: 1.2px;
+        commands: "M 1 1 L 9 1 L 9 9 L 1 9 Z";
+    }
+
+    if root.icon-kind == 2: Path {
+        width: 10px;
+        height: 10px;
+        x: (parent.width - self.width) / 2;
+        y: (parent.height - self.height) / 2;
+        viewbox-x: 0;
+        viewbox-y: 0;
+        viewbox-width: 10;
+        viewbox-height: 10;
+        stroke: #FFFFFF;
+        stroke-width: 1.2px;
+        commands: "M 3 1 L 9 1 L 9 7 M 1 3 L 7 3 L 7 9 L 1 9 Z";
+    }
+
+    if root.icon-kind == 3: Path {
+        width: 10px;
+        height: 10px;
+        x: (parent.width - self.width) / 2;
+        y: (parent.height - self.height) / 2;
+        viewbox-x: 0;
+        viewbox-y: 0;
+        viewbox-width: 10;
+        viewbox-height: 10;
+        stroke: #FFFFFF;
+        stroke-width: 1.3px;
+        commands: "M 1 1 L 9 9 M 9 1 L 1 9";
+    }
+
+    ta := TouchArea {
+        mouse-cursor: pointer;
+        clicked => { root.clicked(); }
+    }
+}
+
+export component SheetTabButton inherits Rectangle {
+    in property <string> label;
+    in property <bool> active: false;
+    callback clicked();
+
+    height: 48px;
+    border-radius: 12px;
+    border-width: 1px;
+    border-color: active ? Palette.blue : Palette.line;
+    background: active ? (ta.pressed ? Palette.blue-pressed : ta.has-hover ? Palette.blue-hover : Palette.blue)
+        : (ta.pressed ? Palette.selected-bg : ta.has-hover ? Palette.hover-bg : Palette.card-bg);
+
+    Text {
+        text: root.label;
+        font-size: 13px;
+        font-weight: 600;
+        color: root.active ? #FFFFFF : Palette.ink;
+        horizontal-alignment: center;
+        vertical-alignment: center;
+    }
+
+    ta := TouchArea {
+        mouse-cursor: pointer;
+        clicked => { root.clicked(); }
+    }
+}
+
+export component RangeButton inherits Rectangle {
+    in property <string> label;
+    in property <bool> selected: false;
+    callback clicked();
+
+    min-height: 34px;
+    border-radius: 8px;
+    border-width: 1px;
+    border-color: selected ? Palette.blue : Palette.line;
+    background: selected ? Palette.range-selected-bg : (ta.has-hover ? Palette.hover-bg : Palette.card-bg);
+
+    HorizontalLayout {
+        padding-left: 12px;
+        padding-right: 12px;
+        alignment: center;
+
+        Text {
+            text: root.label;
+            font-size: 13px;
+            font-weight: root.selected ? 600 : 400;
+            color: root.selected ? Palette.blue : Palette.muted;
+            vertical-alignment: center;
+        }
+    }
+
+    ta := TouchArea {
+        mouse-cursor: pointer;
+        clicked => { root.clicked(); }
+    }
+}
+
+export component ImeToggle inherits Rectangle {
+    in-out property <bool> checked: false;
+    in property <bool> disabled: false;
+    callback toggled(bool);
+
+    width: 44px;
+    height: 24px;
+    border-radius: 12px;
+    border-width: 1.5px;
+    border-color: disabled ? Palette.line : (checked ? Palette.blue : Palette.muted);
+    background: disabled ? Palette.disabled-bg : (checked ? Palette.blue : Palette.card-bg);
+
+    Rectangle {
+        width: 14px;
+        height: 14px;
+        border-radius: 7px;
+        y: (parent.height - self.height) / 2;
+        x: root.checked ? (parent.width - self.width - 5px) : 5px;
+        background: root.disabled ? Palette.muted : (root.checked ? #FFFFFF : Palette.ink);
+
+        animate x { duration: 140ms; easing: ease-out; }
+    }
+
+    TouchArea {
+        enabled: !root.disabled;
+        mouse-cursor: root.disabled ? default : pointer;
+        clicked => {
+            root.checked = !root.checked;
+            root.toggled(root.checked);
+        }
+    }
+}
+
+export component ImeTextField inherits Rectangle {
+    in-out property <string> text;
+    in property <string> placeholder;
+    in property <bool> password: false;
+    in property <bool> disabled: false;
+    callback edited(string);
+
+    height: 40px;
+    border-radius: 8px;
+    border-width: 1px;
+    border-color: disabled ? Palette.line : ((input.has-focus || hover.has-hover) ? Palette.blue : Palette.line);
+    background: disabled ? Palette.disabled-bg : Palette.card-bg;
+
+    hover := TouchArea {
+        mouse-cursor: root.disabled ? MouseCursor.default : MouseCursor.text;
+        clicked => { input.focus(); }
+    }
+
+    HorizontalLayout {
+        padding-left: 12px;
+        padding-right: 12px;
+        alignment: stretch;
+
+        Rectangle {
+            clip: true;
+
+            if root.text == "" && root.placeholder != "": Text {
+                text: root.placeholder;
+                font-size: 13px;
+                color: Palette.muted;
+                vertical-alignment: center;
+                overflow: elide;
+                width: 100%;
+                height: 100%;
+            }
+
+            input := TextInput {
+                text <=> root.text;
+                enabled: !root.disabled;
+                font-size: 14px;
+                color: root.disabled ? Palette.muted : Palette.ink;
+                input-type: root.password ? InputType.password : InputType.text;
+                single-line: true;
+                vertical-alignment: center;
+                width: 100%;
+                height: 100%;
+                edited => { root.edited(self.text); }
+            }
+        }
+    }
+}
+
+export component ImeSelect inherits Rectangle {
+    in property <[string]> model;
+    in-out property <int> current-index: 0;
+    in property <bool> disabled: false;
+    callback selected(int);
+
+    height: 40px;
+
+    ComboBox {
+        width: 100%;
+        height: 40px;
+        model: root.model;
+        current-index <=> root.current-index;
+        enabled: !root.disabled;
+        selected(_) => { root.selected(self.current-index); }
+    }
+}
+
+export component ImeBanner inherits Rectangle {
+    in property <string> text;
+    // 0 = info, 1 = success, 2 = error
+    in property <int> kind: 0;
+
+    border-radius: 8px;
+    background: kind == 2 ? Palette.error-bg : kind == 1 ? Palette.success-bg : Palette.info-bg;
+
+    HorizontalLayout {
+        padding-left: 14px;
+        padding-right: 14px;
+        padding-top: 10px;
+        padding-bottom: 10px;
+
+        Text {
+            horizontal-stretch: 1;
+            min-width: 0px;
+            text: root.text;
+            font-size: 13px;
+            color: root.kind == 2 ? Palette.error-ink : root.kind == 1 ? Palette.success-ink : Palette.ink;
+            wrap: word-wrap;
+        }
+    }
+}
+
+export component ImeExpander inherits Rectangle {
+    in property <string> title;
+    in-out property <bool> expanded: false;
+
+    border-radius: 10px;
+    border-width: 1px;
+    border-color: Palette.line;
+    background: Palette.page-bg;
+
+    VerticalLayout {
+        padding: 12px;
+        spacing: root.expanded ? 10px : 0px;
+
+        Rectangle {
+            height: 24px;
+            background: transparent;
+
+            HorizontalLayout {
+                alignment: space-between;
+
+                Text {
+                    text: root.title;
+                    font-size: 13px;
+                    font-weight: 600;
+                    color: Palette.ink;
+                    vertical-alignment: center;
+                }
+
+                Text {
+                    text: root.expanded ? "▾" : "▸";
+                    font-size: 13px;
+                    color: Palette.muted;
+                    vertical-alignment: center;
+                }
+            }
+
+            TouchArea {
+                mouse-cursor: pointer;
+                clicked => { root.expanded = !root.expanded; }
+            }
+        }
+
+        Rectangle {
+            clip: true;
+            visible: root.expanded;
+            height: root.expanded ? body.preferred-height : 0px;
+
+            body := VerticalLayout {
+                @children
+            }
+        }
+    }
+}
+
+export component CloudPill inherits Rectangle {
+    in property <string> text;
+    in property <bool> china: false;
+
+    height: 22px;
+    border-radius: 999px;
+    background: china ? Palette.china-bg : Palette.info-bg;
+
+    HorizontalLayout {
+        padding-left: 8px;
+        padding-right: 8px;
+        alignment: center;
+
+        Text {
+            text: root.text;
+            font-size: 11px;
+            font-weight: 600;
+            color: root.china ? Palette.china-ink : Palette.blue;
+            vertical-alignment: center;
+        }
+    }
+}
+
+export component ImeBarChart inherits VerticalLayout {
+    in property <[BarItem]> items;
+    in property <bool> show-top-values: true;
+    in property <length> bar-height: 132px;
+    in property <string> default-hint;
+    property <string> hovered-tip: "";
+
+    spacing: 8px;
+
+    HorizontalLayout {
+        spacing: 4px;
+
+        for item in root.items: VerticalLayout {
+            horizontal-stretch: 1;
+            spacing: 4px;
+
+            if root.show-top-values: Text {
+                height: 16px;
+                text: item.top-value;
+                font-size: 11px;
+                color: item.has-value ? Palette.blue : Palette.muted;
+                horizontal-alignment: center;
+                vertical-alignment: center;
+            }
+
+            Rectangle {
+                height: root.bar-height;
+                background: Palette.bar-track;
+                border-radius: 5px;
+                clip: true;
+
+                Rectangle {
+                    width: 100%;
+                    height: max(2px, root.bar-height * item.ratio);
+                    y: parent.height - self.height;
+                    border-radius: 4px;
+                    background: item.has-value ? (bar-ta.has-hover ? Palette.blue-hover : Palette.blue) : Palette.bar-zero;
+                }
+
+                bar-ta := TouchArea {
+                    changed has-hover => {
+                        if self.has-hover {
+                            root.hovered-tip = item.tooltip;
+                        } else if root.hovered-tip == item.tooltip {
+                            root.hovered-tip = "";
+                        }
+                    }
+                }
+            }
+
+            Text {
+                height: 16px;
+                text: item.label;
+                font-size: 10px;
+                color: Palette.muted;
+                horizontal-alignment: center;
+                vertical-alignment: center;
+            }
+        }
+    }
+
+    Text {
+        text: root.hovered-tip != "" ? root.hovered-tip : root.default-hint;
+        font-size: 11px;
+        color: root.hovered-tip != "" ? Palette.blue : Palette.muted;
+        wrap: word-wrap;
+    }
+}
+
+export component ImeDistList inherits VerticalLayout {
+    in property <[DistItem]> items;
+    in property <string> empty-text: "这段时间暂无记录";
+
+    spacing: 8px;
+
+    for item in root.items: HorizontalLayout {
+        spacing: 10px;
+        min-height: 24px;
+        alignment: stretch;
+
+        Text {
+            width: 92px;
+            text: item.label;
+            font-size: 12px;
+            color: Palette.ink;
+            vertical-alignment: center;
+            overflow: elide;
+        }
+
+        Rectangle {
+            horizontal-stretch: 1;
+            height: 24px;
+
+            Rectangle {
+                y: (parent.height - 6px) / 2;
+                width: 100%;
+                height: 6px;
+                border-radius: 3px;
+                background: Palette.dist-track;
+                clip: true;
+
+                Rectangle {
+                    width: parent.width * item.ratio;
+                    height: 100%;
+                    border-radius: 3px;
+                    background: Palette.blue;
+                }
+            }
+        }
+
+        Text {
+            width: 88px;
+            text: item.value-text;
+            font-size: 11px;
+            color: Palette.muted;
+            horizontal-alignment: right;
+            vertical-alignment: center;
+        }
+    }
+
+    if root.items.length == 0: Text {
+        text: root.empty-text;
+        font-size: 12px;
+        color: Palette.muted;
+    }
+}

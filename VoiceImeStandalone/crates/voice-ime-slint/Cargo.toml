@@ -1,0 +1,49 @@
+[package]
+name = "voice-ime-slint"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "译见pro 独立语音输入法纯原生工具窗（Slint + software 纯 CPU 渲染，零 WebView2 / 零 GPU 依赖，兼容 Windows Server 2016+ 与跨平台）"
+build = "build.rs"
+default-run = "TrueFluentVoiceImeToolsSlint"
+
+[lib]
+name = "voice_ime_slint_lib"
+path = "src/lib.rs"
+
+[[bin]]
+name = "TrueFluentVoiceImeToolsSlint"
+path = "src/main.rs"
+
+[build-dependencies]
+slint-build = "=1.18.1"
+
+[dependencies]
+voice-ime-config     = { workspace = true }
+voice-ime-storage    = { workspace = true }
+voice-ime-speech     = { workspace = true }
+voice-ime-win32      = { workspace = true }
+voice-ime-controller = { workspace = true }
+chrono               = { workspace = true }
+tokio                = { workspace = true }
+tracing              = { workspace = true }
+tracing-subscriber   = { workspace = true }
+
+# 显式仅启用 winit + software 纯 CPU 渲染器：
+# 零 WebView2、零 OpenGL/Vulkan/DirectX11 硬件依赖，确保 Windows Server 2016 / 远程桌面兼容。
+slint = { version = "=1.18.1", default-features = false, features = [
+    "std",
+    "backend-winit",
+    "unstable-winit-030",
+    "renderer-software",
+    "software-renderer-path",
+    "accessibility",
+    "compat-1-2",
+] }
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { workspace = true }
+
+[dev-dependencies]
+uuid = { workspace = true }
+rusqlite = { workspace = true }

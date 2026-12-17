@@ -1,0 +1,584 @@
+// 译见pro · 独立语音输入法主工具窗（纯原生 Slint + software 渲染）
+
+import { SubscriptionRow, BarItem, DistItem, SessionRow, UtteranceRow, DeployedFileRow, MdBlockRow } from "models.slint";
+import { Palette, ImeCard, ImeRule, ImeButton, SidebarTabButton, CaptionButton } from "widgets.slint";
+import { SettingsTab } from "settings.slint";
+import { LanguageTab } from "language.slint";
+import { UsageTab } from "usage.slint";
+import { AboutTab } from "about.slint";
+
+export { SubscriptionRow, BarItem, DistItem, SessionRow, UtteranceRow, DeployedFileRow, MdBlockRow }
+
+export component ToolsWindow inherits Window {
+    title: "译见pro · 输入法工具";
+    no-frame: true;
+    preferred-width: 1040px;
+    preferred-height: 820px;
+    min-width: 760px;
+    min-height: 600px;
+    background: Palette.page-bg;
+    default-font-family: "Microsoft YaHei UI";
+
+    // 主页签: 0=用量, 1=语言与翻译, 2=设置, 3=关于
+    in-out property <int> active-tab: 2;
+    in property <string> version-label: "独立版 v1.0.7";
+    in-out property <bool> is-maximized: false;
+
+    // 设置页绑定
+    in-out property <int> settings-sheet: 0;
+    in property <string> settings-save-status: "正在加载配置…";
+    in property <bool> can-import-legacy: false;
+    in-out property <string> sub-name;
+    in-out property <string> sub-key;
+    in property <string> sub-key-placeholder: "填写 Azure Speech 订阅密钥（Windows DPAPI 自动加密存储）";
+    in-out property <string> sub-endpoint;
+    in property <string> sub-region-hint: "";
+    in property <int> sub-region-hint-kind: 0;
+    in property <string> sub-save-label: "保存终结点";
+    in property <string> sub-feedback: "";
+    in property <int> sub-feedback-kind: 0;
+    in property <bool> testing-subscription: false;
+    in property <[SubscriptionRow]> subscriptions;
+    in property <[string]> active-sub-options;
+    in-out property <int> active-sub-index: 0;
+    in property <[string]> mic-options;
+    in-out property <int> mic-index: 0;
+    in property <bool> loading-mics: false;
+    in property <string> mic-count-status: "";
+    in-out property <bool> enable-prewarm: true;
+    in-out property <string> end-silence-text: "0.8";
+    in-out property <bool> filter-particles: false;
+    in property <string> install-status-text: "正在查询输入法安装状态…";
+    in property <bool> can-manage-install: true;
+    in property <bool> install-busy: false;
+    in property <string> install-op-message: "";
+    in property <int> install-op-kind: 0;
+    in property <string> install-dir-text: "";
+    in property <string> install-hash-text: "";
+    in property <string> install-autostart-text: "";
+    in property <bool> install-autostart-enabled: false;
+    in property <string> install-last-checked: "";
+    in property <[DeployedFileRow]> deployed-files;
+
+    // 关于页绑定
+    in property <string> about-repo-url: "https://github.com/kukisama/TrueFluentPro";
+    in property <string> about-changelog-source: "内置更新日志（CHANGELOG.md）";
+    in property <[MdBlockRow]> about-changelog-blocks;
+    out property <length> debug-about-card-h: about-view.layout-changelog-card-h;
+    out property <length> debug-about-body-h: about-view.layout-changelog-body-h;
+    out property <length> debug-about-card-bottom: about-view.layout-changelog-card-bottom;
+    out property <length> debug-about-quit-top: about-view.layout-quit-row-top;
+    out property <length> debug-about-viewport-h: about-view.layout-viewport-h;
+
+    // 语言与翻译页绑定
+    in property <[string]> lang-source-options;
+    in-out property <int> lang-source-index: 0;
+    in-out property <bool> lang-enable-translation: false;
+    in property <[string]> lang-target-options;
+    in-out property <int> lang-target-index: 0;
+    in property <string> lang-save-status: "正在读取语言配置…";
+    in property <bool> lang-show-retry: false;
+
+    // 用量页绑定
+    in-out property <int> usage-days: 7;
+    in-out property <int> usage-sheet: 0;
+    in property <string> usage-range-caption: "最近 7 天 · 含今日";
+    in property <string> usage-status-banner: "";
+    in property <bool> usage-status-is-error: false;
+    in property <bool> usage-report-ready: false;
+    in property <string> usage-footer-status: "只读查询 · 不影响正在进行的语音输入";
+    in property <string> usage-chars-value: "0";
+    in property <string> usage-chars-compare: "";
+    in property <bool> usage-chars-up: false;
+    in property <string> usage-duration-value: "0 秒";
+    in property <string> usage-duration-compare: "";
+    in property <bool> usage-duration-up: false;
+    in property <string> usage-sessions-value: "0";
+    in property <string> usage-sessions-compare: "";
+    in property <bool> usage-sessions-up: false;
+    in property <string> usage-utterances-value: "0";
+    in property <string> usage-compare-caption: "";
+    in property <string> usage-active-days-text: "0 / 7 天";
+    in property <string> usage-longest-streak-text: "0 天";
+    in property <string> usage-daily-avg-text: "0.0 字";
+    in property <string> usage-daily-peak-label: "最高 0 字 / 天";
+    in property <string> usage-daily-streak-runs-text: "0 天 · 0 段";
+    in property <[BarItem]> usage-daily-bars;
+    in property <bool> usage-daily-show-top-values: true;
+    in-out property <bool> usage-hourly-by-sentences: false;
+    in property <[BarItem]> usage-hourly-bars;
+    in property <string> usage-hourly-peak-hint: "";
+    in property <[DistItem]> usage-length-buckets;
+    in property <[DistItem]> usage-outcome-buckets;
+    in property <string> usage-sessions-count-label: "共 0 条";
+    in property <[SessionRow]> usage-sessions;
+    in property <string> usage-selected-session-id: "";
+    in property <string> usage-selected-session-created: "";
+    in property <string> usage-session-text-status: "";
+    in property <[UtteranceRow]> usage-session-utterances;
+    in property <bool> usage-session-has-more: false;
+
+    // UAC 提权确认弹窗
+    in-out property <bool> uac-modal-visible: false;
+    in property <string> uac-modal-title: "需要管理员权限";
+
+    // 窗口自绘标题栏回调
+    callback window-drag();
+    callback window-resize-se();
+    callback window-minimize();
+    callback window-toggle-maximize();
+    callback window-close();
+    callback app-quit();
+
+    // 关于页回调
+    callback about-open-repo();
+    callback about-reload-changelog();
+
+    // 业务回调
+    callback main-tab-changed(int);
+    callback settings-sheet-changed(int);
+    callback preset-21v();
+    callback preset-global();
+    callback endpoint-edited(string);
+    callback save-subscription();
+    callback test-form-subscription();
+    callback reset-subscription-form();
+    callback import-legacy();
+    callback use-subscription(string);
+    callback test-list-subscription(string);
+    callback edit-subscription(string);
+    callback delete-subscription(string);
+    callback refresh-subscriptions();
+    callback refresh-microphones();
+    callback general-settings-changed();
+    callback step-end-silence(float);
+    callback request-install(bool);
+    callback refresh-install-status();
+    callback uac-confirmed();
+    callback uac-cancelled();
+
+    callback language-changed();
+    callback language-reload();
+    callback language-retry-save();
+
+    callback usage-days-changed(int);
+    callback usage-refresh();
+    callback usage-hourly-mode-changed(bool);
+    callback usage-session-clicked(string, string);
+    callback usage-reload-session-text();
+    callback usage-load-more-session-text();
+
+    Rectangle {
+        width: 100%;
+        height: 100%;
+        border-width: root.is-maximized ? 0px : 1px;
+        border-color: #1C3B63;
+        background: Palette.page-bg;
+
+        VerticalLayout {
+            padding: root.is-maximized ? 0px : 1px;
+            spacing: 0px;
+
+            // 顶部 #132B49 自绘深蓝标题栏（支持拖动、双击最大化/还原、最小化/最大化/关闭）
+            Rectangle {
+                height: 38px;
+                background: Palette.ink;
+
+                HorizontalLayout {
+                    spacing: 0px;
+
+                    // 左侧拖动区 + 品牌标识
+                    Rectangle {
+                        horizontal-stretch: 1;
+                        background: transparent;
+
+                        TouchArea {
+                            pointer-event(ev) => {
+                                if ev.kind == PointerEventKind.down && ev.button == PointerEventButton.left {
+                                    root.window-drag();
+                                }
+                            }
+                            double-clicked => {
+                                root.window-toggle-maximize();
+                            }
+                        }
+
+                        HorizontalLayout {
+                            padding-left: 20px;
+                            padding-right: 16px;
+                            spacing: 10px;
+                            alignment: space-between;
+
+                            HorizontalLayout {
+                                spacing: 10px;
+                                alignment: start;
+
+                                Rectangle {
+                                    width: 20px;
+                                    height: 20px;
+                                    y: (parent.height - self.height) / 2;
+                                    border-radius: 5px;
+                                    background: @linear-gradient(180deg, #2D87FF 0%, #1C6BFA 100%);
+
+                                    Text {
+                                        text: "译";
+                                        font-size: 12px;
+                                        font-weight: 700;
+                                        color: #FFFFFF;
+                                        horizontal-alignment: center;
+                                        vertical-alignment: center;
+                                    }
+                                }
+
+                                Text {
+                                    text: "译见pro / 语音输入法";
+                                    font-size: 12px;
+                                    color: Palette.pale-blue;
+                                    vertical-alignment: center;
+                                }
+
+                                Text {
+                                    text: "· F8 开始 / 停止听写";
+                                    font-size: 12px;
+                                    color: Palette.pale-blue-dim;
+                                    vertical-alignment: center;
+                                }
+                            }
+
+                            Text {
+                                text: root.version-label;
+                                font-size: 11px;
+                                color: Palette.pale-blue-dim;
+                                vertical-alignment: center;
+                            }
+                        }
+                    }
+
+                    // 右侧窗口控制按钮（46×38，纯矢量绘制避免字体缺字形）
+                    HorizontalLayout {
+                        spacing: 0px;
+
+                        CaptionButton {
+                            icon-kind: 0;
+                            clicked => { root.window-minimize(); }
+                        }
+                        CaptionButton {
+                            icon-kind: root.is-maximized ? 2 : 1;
+                            clicked => { root.window-toggle-maximize(); }
+                        }
+                        CaptionButton {
+                            icon-kind: 3;
+                            is-close: true;
+                            clicked => { root.window-close(); }
+                        }
+                    }
+                }
+            }
+
+            // 双栏主体：176px 左侧栏 + 右工作区
+            HorizontalLayout {
+                vertical-stretch: 1;
+                spacing: 0px;
+
+                // 左侧导航栏
+                Rectangle {
+                    width: 176px;
+                    background: Palette.page-bg;
+
+                    HorizontalLayout {
+                        VerticalLayout {
+                            horizontal-stretch: 1;
+                            padding-left: 12px;
+                            padding-right: 12px;
+                            padding-top: 20px;
+                            spacing: 8px;
+                            alignment: start;
+
+                            SidebarTabButton {
+                                chart-icon: true;
+                                label: "用量";
+                                active: root.active-tab == 0;
+                                clicked => { root.active-tab = 0; root.main-tab-changed(0); }
+                            }
+
+                            SidebarTabButton {
+                                glyph: "言";
+                                label: "语言与翻译";
+                                active: root.active-tab == 1;
+                                clicked => { root.active-tab = 1; root.main-tab-changed(1); }
+                            }
+
+                            SidebarTabButton {
+                                glyph: "⚙";
+                                label: "设置";
+                                active: root.active-tab == 2;
+                                clicked => { root.active-tab = 2; root.main-tab-changed(2); }
+                            }
+
+                            SidebarTabButton {
+                                glyph: "i";
+                                label: "关于";
+                                active: root.active-tab == 3;
+                                clicked => { root.active-tab = 3; root.main-tab-changed(3); }
+                            }
+                    }
+
+                    Rectangle {
+                        width: 1px;
+                        background: Palette.line;
+                    }
+                }
+            }
+
+            // 右侧统一工作区外壳（所有页签共享同一套主容器与底部状态栏）
+            Rectangle {
+                horizontal-stretch: 1;
+                min-width: 0px;
+                background: Palette.page-bg;
+
+                VerticalLayout {
+                    spacing: 0px;
+
+                    Rectangle {
+                        vertical-stretch: 1;
+                        min-height: 0px;
+                        clip: true;
+
+                        if root.active-tab == 0: UsageTab {
+                    current-days <=> root.usage-days;
+                    selected-sheet <=> root.usage-sheet;
+                    range-caption: root.usage-range-caption;
+                    status-banner: root.usage-status-banner;
+                    status-is-error: root.usage-status-is-error;
+                    report-ready: root.usage-report-ready;
+                    footer-status: root.usage-footer-status;
+                    chars-value: root.usage-chars-value;
+                    chars-compare: root.usage-chars-compare;
+                    chars-up: root.usage-chars-up;
+                    duration-value: root.usage-duration-value;
+                    duration-compare: root.usage-duration-compare;
+                    duration-up: root.usage-duration-up;
+                    sessions-value: root.usage-sessions-value;
+                    sessions-compare: root.usage-sessions-compare;
+                    sessions-up: root.usage-sessions-up;
+                    utterances-value: root.usage-utterances-value;
+                    compare-caption: root.usage-compare-caption;
+                    active-days-text: root.usage-active-days-text;
+                    longest-streak-text: root.usage-longest-streak-text;
+                    daily-avg-text: root.usage-daily-avg-text;
+                    daily-peak-label: root.usage-daily-peak-label;
+                    daily-streak-runs-text: root.usage-daily-streak-runs-text;
+                    daily-bars: root.usage-daily-bars;
+                    daily-show-top-values: root.usage-daily-show-top-values;
+                    hourly-by-sentences <=> root.usage-hourly-by-sentences;
+                    hourly-bars: root.usage-hourly-bars;
+                    hourly-peak-hint: root.usage-hourly-peak-hint;
+                    length-buckets: root.usage-length-buckets;
+                    outcome-buckets: root.usage-outcome-buckets;
+                    sessions-count-label: root.usage-sessions-count-label;
+                    sessions: root.usage-sessions;
+                    selected-session-id: root.usage-selected-session-id;
+                    selected-session-created: root.usage-selected-session-created;
+                    session-text-status: root.usage-session-text-status;
+                    session-utterances: root.usage-session-utterances;
+                    session-has-more: root.usage-session-has-more;
+
+                    days-changed(d) => { root.usage-days-changed(d); }
+                    refresh-clicked => { root.usage-refresh(); }
+                    hourly-mode-changed(b) => { root.usage-hourly-mode-changed(b); }
+                    session-clicked(id, created) => { root.usage-session-clicked(id, created); }
+                    reload-session-text => { root.usage-reload-session-text(); }
+                    load-more-session-text => { root.usage-load-more-session-text(); }
+                }
+
+                if root.active-tab == 1: LanguageTab {
+                    source-options: root.lang-source-options;
+                    source-index <=> root.lang-source-index;
+                    enable-translation <=> root.lang-enable-translation;
+                    target-options: root.lang-target-options;
+                    target-index <=> root.lang-target-index;
+                    save-status: root.lang-save-status;
+                    show-retry: root.lang-show-retry;
+
+                    language-changed => { root.language-changed(); }
+                    reload-clicked => { root.language-reload(); }
+                    retry-save-clicked => { root.language-retry-save(); }
+                }
+
+                if root.active-tab == 2: SettingsTab {
+                    selected-sheet <=> root.settings-sheet;
+                    save-status: root.settings-save-status;
+                    can-import-legacy: root.can-import-legacy;
+                    sub-name <=> root.sub-name;
+                    sub-key <=> root.sub-key;
+                    sub-key-placeholder: root.sub-key-placeholder;
+                    sub-endpoint <=> root.sub-endpoint;
+                    sub-region-hint: root.sub-region-hint;
+                    sub-region-hint-kind: root.sub-region-hint-kind;
+                    sub-save-label: root.sub-save-label;
+                    sub-feedback: root.sub-feedback;
+                    sub-feedback-kind: root.sub-feedback-kind;
+                    testing-subscription: root.testing-subscription;
+                    subscriptions: root.subscriptions;
+                    active-sub-options: root.active-sub-options;
+                    active-sub-index <=> root.active-sub-index;
+                    mic-options: root.mic-options;
+                    mic-index <=> root.mic-index;
+                    loading-mics: root.loading-mics;
+                    mic-count-status: root.mic-count-status;
+                    enable-prewarm <=> root.enable-prewarm;
+                    end-silence-text <=> root.end-silence-text;
+                    filter-particles <=> root.filter-particles;
+                    install-status-text: root.install-status-text;
+                    can-manage-install: root.can-manage-install;
+                    install-busy: root.install-busy;
+                    install-op-message: root.install-op-message;
+                    install-op-kind: root.install-op-kind;
+                    install-dir-text: root.install-dir-text;
+                    install-hash-text: root.install-hash-text;
+                    install-autostart-text: root.install-autostart-text;
+                    install-autostart-enabled: root.install-autostart-enabled;
+                    install-last-checked: root.install-last-checked;
+                    deployed-files: root.deployed-files;
+
+                    sheet-changed(s) => { root.settings-sheet-changed(s); }
+                    preset-21v => { root.preset-21v(); }
+                    preset-global => { root.preset-global(); }
+                    endpoint-edited(v) => { root.endpoint-edited(v); }
+                    save-subscription => { root.save-subscription(); }
+                    test-form-subscription => { root.test-form-subscription(); }
+                    reset-subscription-form => { root.reset-subscription-form(); }
+                    import-legacy => { root.import-legacy(); }
+                    use-subscription(id) => { root.use-subscription(id); }
+                    test-list-subscription(id) => { root.test-list-subscription(id); }
+                    edit-subscription(id) => { root.edit-subscription(id); }
+                    delete-subscription(id) => { root.delete-subscription(id); }
+                    refresh-subscriptions => { root.refresh-subscriptions(); }
+                    refresh-microphones => { root.refresh-microphones(); }
+                    general-settings-changed => { root.general-settings-changed(); }
+                    step-end-silence(delta) => { root.step-end-silence(delta); }
+                    request-install(install) => { root.request-install(install); }
+                    refresh-install-status => { root.refresh-install-status(); }
+                }
+
+                        about-view := AboutTab {
+                            visible: root.active-tab == 3;
+                            version-text: root.version-label;
+                            changelog-blocks: root.about-changelog-blocks;
+
+                            open-repo => { root.about-open-repo(); }
+                            app-quit => { root.app-quit(); }
+                        }
+                    }
+
+                    // 全局统一底部状态栏
+                    Rectangle {
+                        height: 40px;
+                        background: Palette.card-bg;
+
+                        VerticalLayout {
+                            ImeRule {}
+
+                            HorizontalLayout {
+                                padding-left: 24px;
+                                padding-right: 24px;
+                                alignment: space-between;
+
+                                Text {
+                                    horizontal-stretch: 1;
+                                    min-width: 0px;
+                                    text: root.active-tab == 0 ? root.usage-footer-status
+                                        : root.active-tab == 1 ? root.lang-save-status
+                                        : root.active-tab == 2 ? root.settings-save-status
+                                        : "译见pro · 独立语音输入法";
+                                    font-size: 12px;
+                                    color: Palette.muted;
+                                    vertical-alignment: center;
+                                    overflow: elide;
+                                }
+
+                                if root.active-tab == 1 && root.lang-show-retry: ImeButton {
+                                    text: "重试保存";
+                                    accent: true;
+                                    compact: true;
+                                    clicked => { root.language-retry-save(); }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        }
+
+        // 右下角透明缩放抓手（无边框窗口仍可自由拖拽调整大小）
+        if !root.is-maximized: Rectangle {
+            width: 12px;
+            height: 12px;
+            x: parent.width - self.width;
+            y: parent.height - self.height;
+            background: transparent;
+
+            TouchArea {
+                mouse-cursor: MouseCursor.nwse-resize;
+                pointer-event(ev) => {
+                    if ev.kind == PointerEventKind.down && ev.button == PointerEventButton.left {
+                        root.window-resize-se();
+                    }
+                }
+            }
+        }
+    }
+
+    // UAC 提权确认模态框
+    if root.uac-modal-visible: Rectangle {
+        width: 100%;
+        height: 100%;
+        background: #132B4980;
+
+        TouchArea {}
+
+        ImeCard {
+            width: min(440px, root.width - 48px);
+            height: uac-body.preferred-height;
+            x: (parent.width - self.width) / 2;
+            y: (parent.height - self.height) / 2;
+
+            uac-body := VerticalLayout {
+                padding: 24px;
+                spacing: 16px;
+                alignment: start;
+
+                Text {
+                    text: root.uac-modal-title;
+                    font-size: 18px;
+                    font-weight: 600;
+                    color: Palette.ink;
+                }
+
+                Text {
+                    text: "将输入法注册或从 Windows TSF 系统目录卸载需要一次管理员授权。请在随后的系统提示中使用当前登录账户点击“是”，日常 F8 语音输入无需管理员权限。";
+                    font-size: 13px;
+                    color: Palette.muted;
+                    wrap: word-wrap;
+                }
+
+                HorizontalLayout {
+                    spacing: 10px;
+                    alignment: end;
+
+                    ImeButton {
+                        text: "取消";
+                        clicked => { root.uac-cancelled(); }
+                    }
+
+                    ImeButton {
+                        text: "继续并请求授权";
+                        accent: true;
+                        clicked => { root.uac-confirmed(); }
+                    }
+                }
+            }
+        }
+    }
+}

@@ -1,0 +1,834 @@
+// 设置页签（语音终结点 / 识别与声音 / 断句 / 输入法管理）
+
+import { ScrollView } from "std-widgets.slint";
+import { SubscriptionRow, DeployedFileRow } from "models.slint";
+import {
+    Palette, ImeCard, ImeRule, ImeButton, ImeLinkButton, ImeIconButton,
+    SheetTabButton, ImeToggle, ImeTextField, ImeSelect, ImeBanner, ImeExpander, CloudPill
+} from "widgets.slint";
+
+export component SettingsTab inherits VerticalLayout {
+    in-out property <int> selected-sheet: 0;
+    in property <string> save-status: "正在加载配置…";
+
+    // Sheet 0: 终结点表单与列表
+    in property <bool> can-import-legacy: false;
+    in-out property <string> sub-name;
+    in-out property <string> sub-key;
+    in property <string> sub-key-placeholder: "填写 Azure Speech 订阅密钥（Windows DPAPI 自动加密存储）";
+    in-out property <string> sub-endpoint;
+    in property <string> sub-region-hint: "";
+    in property <int> sub-region-hint-kind: 0; // 0=muted, 1=valid(blue), 2=error
+    in property <string> sub-save-label: "保存终结点";
+    in property <string> sub-feedback: "";
+    in property <int> sub-feedback-kind: 0;
+    in property <bool> testing-subscription: false;
+    in property <[SubscriptionRow]> subscriptions;
+
+    // Sheet 1: 识别与声音
+    in property <[string]> active-sub-options;
+    in-out property <int> active-sub-index: 0;
+    in property <[string]> mic-options;
+    in-out property <int> mic-index: 0;
+    in property <bool> loading-mics: false;
+    in property <string> mic-count-status: "";
+    in-out property <bool> enable-prewarm: true;
+
+    // Sheet 2: 断句
+    in-out property <string> end-silence-text: "0.8";
+    in-out property <bool> filter-particles: false;
+
+    // Sheet 3: 输入法管理
+    in property <string> install-status-text: "正在查询输入法安装状态…";
+    in property <bool> can-manage-install: true;
+    in property <bool> install-busy: false;
+    in property <string> install-op-message: "";
+    in property <int> install-op-kind: 0; // 0=info, 1=success, 2=error
+    in property <string> install-dir-text: "";
+    in property <string> install-hash-text: "";
+    in property <string> install-autostart-text: "";
+    in property <bool> install-autostart-enabled: false;
+    in property <string> install-last-checked: "";
+    in property <[DeployedFileRow]> deployed-files;
+
+    callback sheet-changed(int);
+    callback preset-21v();
+    callback preset-global();
+    callback endpoint-edited(string);
+    callback save-subscription();
+    callback test-form-subscription();
+    callback reset-subscription-form();
+    callback import-legacy();
+    callback use-subscription(string);
+    callback test-list-subscription(string);
+    callback edit-subscription(string);
+    callback delete-subscription(string);
+    callback refresh-subscriptions();
+    callback refresh-microphones();
+    callback general-settings-changed();
+    callback step-end-silence(float);
+    callback request-install(bool);
+    callback refresh-install-status();
+
+    spacing: 0px;
+
+    // 固定页头 + 4 个子 Sheet 按钮
+    VerticalLayout {
+        padding-left: 24px;
+        padding-right: 24px;
+        padding-top: 20px;
+        padding-bottom: 14px;
+        spacing: 14px;
+
+        VerticalLayout {
+            spacing: 4px;
+
+            Text {
+                text: "设置";
+                font-size: 24px;
+                font-weight: 600;
+                color: Palette.ink;
+            }
+
+            Text {
+                text: "修改后自动保存";
+                font-size: 13px;
+                color: Palette.muted;
+            }
+        }
+
+        HorizontalLayout {
+            spacing: 8px;
+
+            SheetTabButton {
+                horizontal-stretch: 1;
+                label: "语音终结点";
+                active: root.selected-sheet == 0;
+                clicked => { root.selected-sheet = 0; root.sheet-changed(0); }
+            }
+            SheetTabButton {
+                horizontal-stretch: 1;
+                label: "识别与声音";
+                active: root.selected-sheet == 1;
+                clicked => { root.selected-sheet = 1; root.sheet-changed(1); }
+            }
+            SheetTabButton {
+                horizontal-stretch: 1;
+                label: "断句";
+                active: root.selected-sheet == 2;
+                clicked => { root.selected-sheet = 2; root.sheet-changed(2); }
+            }
+            SheetTabButton {
+                horizontal-stretch: 1;
+                label: "输入法管理";
+                active: root.selected-sheet == 3;
+                clicked => { root.selected-sheet = 3; root.sheet-changed(3); }
+            }
+        }
+    }
+
+    // 主内容滚动区（严格约束为可见宽度，杜绝横向溢出与裁切）
+    scroll := ScrollView {
+        vertical-stretch: 1;
+
+        VerticalLayout {
+            width: scroll.visible-width;
+            padding-left: 24px;
+            padding-right: 24px;
+            padding-bottom: 24px;
+            spacing: 16px;
+            alignment: start;
+
+            // ==================== Sheet 0: 语音终结点 ====================
+            if root.selected-sheet == 0: VerticalLayout {
+                spacing: 16px;
+
+                ImeCard {
+                    VerticalLayout {
+                        padding: 20px;
+                        spacing: 14px;
+
+                        HorizontalLayout {
+                            spacing: 12px;
+                            alignment: space-between;
+
+                            VerticalLayout {
+                                horizontal-stretch: 1;
+                                spacing: 4px;
+
+                                Text {
+                                    text: "传统微软 Speech 终结点（21V 中国区 & Global 国际版）";
+                                    font-size: 17px;
+                                    font-weight: 600;
+                                    color: Palette.ink;
+                                    wrap: word-wrap;
+                                }
+
+                                Text {
+                                    text: "支持直接粘贴 STS 令牌地址或认知服务终结点地址，密钥通过 Windows DPAPI 本机加密存储";
+                                    font-size: 12px;
+                                    color: Palette.muted;
+                                    wrap: word-wrap;
+                                }
+                            }
+
+                            if root.can-import-legacy: ImeButton {
+                                text: "从译见 Pro 导入订阅";
+                                compact: true;
+                                clicked => { root.import-legacy(); }
+                            }
+                        }
+
+                        HorizontalLayout {
+                            spacing: 8px;
+                            alignment: start;
+
+                            ImeLinkButton {
+                                text: "+ 填入世纪互联 21V 示例 (chinanorth3)";
+                                clicked => { root.preset-21v(); }
+                            }
+
+                            ImeLinkButton {
+                                text: "+ 填入国际版 Global 示例 (southeastasia)";
+                                clicked => { root.preset-global(); }
+                            }
+                        }
+
+                        HorizontalLayout {
+                            spacing: 14px;
+
+                            VerticalLayout {
+                                horizontal-stretch: 1;
+                                spacing: 6px;
+
+                                Text {
+                                    text: "终结点名称";
+                                    font-size: 13px;
+                                    font-weight: 500;
+                                    color: Palette.ink;
+                                }
+
+                                ImeTextField {
+                                    text <=> root.sub-name;
+                                    placeholder: "如：华北三 21V / 东南亚国际版";
+                                }
+                            }
+
+                            VerticalLayout {
+                                horizontal-stretch: 1;
+                                spacing: 6px;
+
+                                Text {
+                                    text: "订阅密钥 (Subscription Key)";
+                                    font-size: 13px;
+                                    font-weight: 500;
+                                    color: Palette.ink;
+                                }
+
+                                ImeTextField {
+                                    text <=> root.sub-key;
+                                    password: true;
+                                    placeholder: root.sub-key-placeholder;
+                                }
+                            }
+                        }
+
+                        VerticalLayout {
+                            spacing: 6px;
+
+                            Text {
+                                text: "终结点地址 (Endpoint / STS issueToken URL)";
+                                font-size: 13px;
+                                font-weight: 500;
+                                color: Palette.ink;
+                            }
+
+                            ImeTextField {
+                                text <=> root.sub-endpoint;
+                                placeholder: "https://chinanorth3.api.cognitive.azure.cn/sts/v1.0/issuetoken 或 https://southeastasia.api.cognitive.microsoft.com";
+                                edited(v) => { root.endpoint-edited(v); }
+                            }
+
+                            if root.sub-region-hint != "": Text {
+                                text: root.sub-region-hint;
+                                font-size: 12px;
+                                color: root.sub-region-hint-kind == 1 ? Palette.blue
+                                    : root.sub-region-hint-kind == 2 ? Palette.error-ink
+                                    : Palette.muted;
+                                wrap: word-wrap;
+                            }
+                        }
+
+                        if root.sub-feedback != "": ImeBanner {
+                            text: root.sub-feedback;
+                            kind: root.sub-feedback-kind;
+                        }
+
+                        HorizontalLayout {
+                            spacing: 8px;
+                            alignment: start;
+
+                            ImeButton {
+                                text: root.sub-save-label;
+                                accent: true;
+                                clicked => { root.save-subscription(); }
+                            }
+
+                            ImeButton {
+                                text: root.testing-subscription ? "正在验证…" : "验证连通性 (STS issueToken)";
+                                disabled: root.testing-subscription;
+                                clicked => { root.test-form-subscription(); }
+                            }
+
+                            ImeButton {
+                                text: "清空表单";
+                                clicked => { root.reset-subscription-form(); }
+                            }
+                        }
+                    }
+                }
+
+                ImeCard {
+                    VerticalLayout {
+                        padding: 20px;
+                        spacing: 12px;
+
+                        Text {
+                            text: "已保存的语音终结点";
+                            font-size: 17px;
+                            font-weight: 600;
+                            color: Palette.ink;
+                        }
+
+                        if root.subscriptions.length == 0: Text {
+                            text: "尚未添加微软 Speech 终结点。请在上方表单填入中国区 21V 或国际版 Global 终结点与密钥后保存。";
+                            font-size: 12px;
+                            color: Palette.muted;
+                            wrap: word-wrap;
+                        }
+
+                        for sub in root.subscriptions: Rectangle {
+                            border-radius: 10px;
+                            border-width: 1px;
+                            border-color: sub.is-active ? Palette.blue : Palette.line;
+                            background: sub.is-active ? Palette.hover-bg : Palette.page-bg;
+
+                            HorizontalLayout {
+                                padding: 14px;
+                                spacing: 12px;
+                                alignment: space-between;
+
+                                VerticalLayout {
+                                    horizontal-stretch: 1;
+                                    spacing: 6px;
+
+                                    HorizontalLayout {
+                                        spacing: 8px;
+                                        alignment: start;
+
+                                        Text {
+                                            text: sub.name;
+                                            font-size: 14px;
+                                            font-weight: 600;
+                                            color: Palette.ink;
+                                            vertical-alignment: center;
+                                        }
+
+                                        CloudPill {
+                                            text: sub.cloud-label + " · " + sub.region;
+                                            china: sub.is-china;
+                                        }
+
+                                        if sub.is-active: CloudPill {
+                                            text: "当前使用";
+                                        }
+                                    }
+
+                                    Text {
+                                        text: sub.endpoint + " · 密钥 " + sub.masked-key;
+                                        font-size: 11px;
+                                        color: Palette.muted;
+                                        wrap: word-wrap;
+                                    }
+                                }
+
+                                HorizontalLayout {
+                                    spacing: 6px;
+                                    alignment: end;
+
+                                    if !sub.is-active: ImeButton {
+                                        text: "启用";
+                                        compact: true;
+                                        clicked => { root.use-subscription(sub.id); }
+                                    }
+
+                                    ImeButton {
+                                        text: "验证";
+                                        compact: true;
+                                        disabled: root.testing-subscription;
+                                        clicked => { root.test-list-subscription(sub.id); }
+                                    }
+
+                                    ImeButton {
+                                        text: "编辑";
+                                        compact: true;
+                                        clicked => { root.edit-subscription(sub.id); }
+                                    }
+
+                                    ImeButton {
+                                        text: "删除";
+                                        compact: true;
+                                        clicked => { root.delete-subscription(sub.id); }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            // ==================== Sheet 1: 识别与声音 ====================
+            if root.selected-sheet == 1: HorizontalLayout {
+                spacing: 16px;
+
+                ImeCard {
+                    horizontal-stretch: 1;
+
+                    VerticalLayout {
+                        padding: 20px;
+                        spacing: 14px;
+
+                        HorizontalLayout {
+                            alignment: space-between;
+
+                            Text {
+                                text: "语音识别";
+                                font-size: 17px;
+                                font-weight: 600;
+                                color: Palette.ink;
+                                vertical-alignment: center;
+                            }
+
+                            ImeIconButton {
+                                text: "↻";
+                                clicked => { root.refresh-subscriptions(); }
+                            }
+                        }
+
+                        VerticalLayout {
+                            spacing: 6px;
+
+                            Text {
+                                text: "当前活动语音资源";
+                                font-size: 13px;
+                                font-weight: 500;
+                                color: Palette.ink;
+                            }
+
+                            ImeSelect {
+                                model: root.active-sub-options;
+                                current-index <=> root.active-sub-index;
+                                selected(_) => { root.general-settings-changed(); }
+                            }
+                        }
+
+                        Text {
+                            text: "同时承载实时语音识别（Continuous LID 自动多语种）与微软实时语音翻译。切换终结点后下次按 F8 录音立即生效。";
+                            font-size: 12px;
+                            color: Palette.muted;
+                            wrap: word-wrap;
+                        }
+                    }
+                }
+
+                ImeCard {
+                    horizontal-stretch: 1;
+
+                    VerticalLayout {
+                        padding: 20px;
+                        spacing: 14px;
+
+                        HorizontalLayout {
+                            alignment: space-between;
+
+                            Text {
+                                text: "声音与连接";
+                                font-size: 17px;
+                                font-weight: 600;
+                                color: Palette.ink;
+                                vertical-alignment: center;
+                            }
+
+                            ImeIconButton {
+                                text: "↻";
+                                disabled: root.loading-mics;
+                                clicked => { root.refresh-microphones(); }
+                            }
+                        }
+
+                        VerticalLayout {
+                            spacing: 6px;
+
+                            Text {
+                                text: "麦克风";
+                                font-size: 13px;
+                                font-weight: 500;
+                                color: Palette.ink;
+                            }
+
+                            ImeSelect {
+                                model: root.mic-options;
+                                current-index <=> root.mic-index;
+                                disabled: root.loading-mics;
+                                selected(_) => { root.general-settings-changed(); }
+                            }
+                        }
+
+                        ImeRule {}
+
+                        HorizontalLayout {
+                            spacing: 12px;
+                            alignment: space-between;
+
+                            VerticalLayout {
+                                horizontal-stretch: 1;
+                                spacing: 3px;
+
+                                Text {
+                                    text: "连接预热";
+                                    font-size: 14px;
+                                    font-weight: 500;
+                                    color: Palette.ink;
+                                }
+
+                                Text {
+                                    text: "切换到输入法时提前建连，加快首次出字";
+                                    font-size: 12px;
+                                    color: Palette.muted;
+                                    wrap: word-wrap;
+                                }
+                            }
+
+                            ImeToggle {
+                                checked <=> root.enable-prewarm;
+                                toggled(_) => { root.general-settings-changed(); }
+                            }
+                        }
+
+                        if root.mic-count-status != "": Text {
+                            text: root.mic-count-status;
+                            font-size: 12px;
+                            color: Palette.muted;
+                        }
+                    }
+                }
+            }
+
+            // ==================== Sheet 2: 断句 ====================
+            if root.selected-sheet == 2: ImeCard {
+                VerticalLayout {
+                    padding: 20px;
+                    spacing: 16px;
+
+                    Text {
+                        text: "声音与断句";
+                        font-size: 17px;
+                        font-weight: 600;
+                        color: Palette.ink;
+                    }
+
+                    VerticalLayout {
+                        spacing: 8px;
+
+                        Text {
+                            text: "句尾静音";
+                            font-size: 14px;
+                            font-weight: 500;
+                            color: Palette.ink;
+                        }
+
+                        HorizontalLayout {
+                            spacing: 8px;
+                            alignment: start;
+
+                            ImeButton {
+                                text: "−";
+                                compact: true;
+                                clicked => { root.step-end-silence(-0.1); }
+                            }
+
+                            ImeTextField {
+                                width: 88px;
+                                text <=> root.end-silence-text;
+                                edited(_) => { root.general-settings-changed(); }
+                            }
+
+                            ImeButton {
+                                text: "+";
+                                compact: true;
+                                clicked => { root.step-end-silence(0.1); }
+                            }
+
+                            Text {
+                                text: "秒 · 停顿达到该时长后提交当前句（0.2–3.0 秒，默认 0.8 秒）";
+                                font-size: 12px;
+                                color: Palette.muted;
+                                vertical-alignment: center;
+                                wrap: word-wrap;
+                            }
+                        }
+                    }
+
+                    ImeRule {}
+
+                    HorizontalLayout {
+                        spacing: 12px;
+                        alignment: space-between;
+
+                        VerticalLayout {
+                            horizontal-stretch: 1;
+                            spacing: 3px;
+
+                            Text {
+                                text: "句末语气词过滤";
+                                font-size: 14px;
+                                font-weight: 500;
+                                color: Palette.ink;
+                            }
+
+                            Text {
+                                text: "定稿时自动移除句末多余的“啊、呢、吧、呃”等口头禅助词";
+                                font-size: 12px;
+                                color: Palette.muted;
+                                wrap: word-wrap;
+                            }
+                        }
+
+                        ImeToggle {
+                            checked <=> root.filter-particles;
+                            toggled(_) => { root.general-settings-changed(); }
+                        }
+                    }
+                }
+            }
+
+            // ==================== Sheet 3: 输入法管理 ====================
+            if root.selected-sheet == 3: VerticalLayout {
+                spacing: 16px;
+
+                ImeCard {
+                    VerticalLayout {
+                        padding: 20px;
+                        spacing: 14px;
+
+                        HorizontalLayout {
+                            alignment: space-between;
+
+                            Text {
+                                text: "输入法安装管理";
+                                font-size: 17px;
+                                font-weight: 600;
+                                color: Palette.ink;
+                                vertical-alignment: center;
+                            }
+
+                            if root.install-last-checked != "": Text {
+                                text: root.install-last-checked;
+                                font-size: 11px;
+                                color: Palette.muted;
+                                vertical-alignment: center;
+                            }
+                        }
+
+                        Text {
+                            text: root.install-status-text;
+                            font-size: 14px;
+                            color: Palette.ink;
+                            wrap: word-wrap;
+                        }
+
+                        HorizontalLayout {
+                            spacing: 8px;
+                            alignment: start;
+
+                            ImeButton {
+                                text: root.install-busy ? "处理中…" : "安装 / 修复输入法";
+                                accent: true;
+                                disabled: !root.can-manage-install || root.install-busy;
+                                clicked => { root.request-install(true); }
+                            }
+
+                            ImeButton {
+                                text: "卸载输入法";
+                                disabled: !root.can-manage-install || root.install-busy;
+                                clicked => { root.request-install(false); }
+                            }
+
+                            ImeButton {
+                                text: "刷新状态";
+                                disabled: root.install-busy;
+                                clicked => { root.refresh-install-status(); }
+                            }
+                        }
+
+                        if root.install-busy: ImeBanner {
+                            text: "正在执行输入法组件维护，请稍候…";
+                            kind: 0;
+                        }
+
+                        if !root.install-busy && root.install-op-message != "": ImeBanner {
+                            text: root.install-op-message;
+                            kind: root.install-op-kind;
+                        }
+
+                        Text {
+                            text: "点击即可安装/修复或卸载；权限不足时会先弹窗提示，再由 Windows 请求当前登录账户管理员授权并自动完成。64 位 Windows 自动处理双架构 / ARM64X 及 UWP 沙盒兼容，并同步写入登录静默常驻；日常按 F8 听写无需管理员权限。";
+                            font-size: 12px;
+                            color: Palette.muted;
+                            wrap: word-wrap;
+                        }
+
+                        ImeExpander {
+                            title: "维护说明与组件清理";
+
+                            Text {
+                                text: "维护期间自动挂起 F8、平滑停止 Rust 语音守护进程并切离本输入法，绝不强关你的编辑器或浏览器。仍被目标应用加载的旧版 DLL 由 Windows 重启删除队列自动回收，无需手动重启电脑。";
+                                font-size: 12px;
+                                color: Palette.muted;
+                                wrap: word-wrap;
+                            }
+                        }
+                    }
+                }
+
+                // 本地部署与核心文件明细卡片
+                ImeCard {
+                    VerticalLayout {
+                        padding: 20px;
+                        spacing: 12px;
+
+                        HorizontalLayout {
+                            alignment: space-between;
+
+                            Text {
+                                text: "本地部署与组件文件";
+                                font-size: 16px;
+                                font-weight: 600;
+                                color: Palette.ink;
+                                vertical-alignment: center;
+                            }
+
+                            CloudPill {
+                                text: root.install-autostart-enabled ? "登录静默自启：已开启" : "登录静默自启：未开启";
+                                china: !root.install-autostart-enabled;
+                            }
+                        }
+
+                        Rectangle {
+                            border-radius: 8px;
+                            background: Palette.page-bg;
+
+                            VerticalLayout {
+                                padding: 12px;
+                                spacing: 6px;
+
+                                HorizontalLayout {
+                                    spacing: 8px;
+                                    Text { width: 68px; text: "部署目录"; font-size: 12px; color: Palette.muted; vertical-alignment: center; }
+                                    Text {
+                                        horizontal-stretch: 1;
+                                        min-width: 0px;
+                                        text: root.install-dir-text != "" ? root.install-dir-text : "—";
+                                        font-size: 12px;
+                                        color: Palette.ink;
+                                        overflow: elide;
+                                        vertical-alignment: center;
+                                    }
+                                }
+
+                                HorizontalLayout {
+                                    spacing: 8px;
+                                    Text { width: 68px; text: "包摘要"; font-size: 12px; color: Palette.muted; vertical-alignment: center; }
+                                    Text {
+                                        horizontal-stretch: 1;
+                                        min-width: 0px;
+                                        text: root.install-hash-text != "" ? root.install-hash-text : "未登记";
+                                        font-size: 12px;
+                                        color: Palette.ink;
+                                        overflow: elide;
+                                        vertical-alignment: center;
+                                    }
+                                }
+
+                                HorizontalLayout {
+                                    spacing: 8px;
+                                    Text { width: 68px; text: "自启命令"; font-size: 12px; color: Palette.muted; vertical-alignment: center; }
+                                    Text {
+                                        horizontal-stretch: 1;
+                                        min-width: 0px;
+                                        text: root.install-autostart-text != "" ? root.install-autostart-text : "未配置";
+                                        font-size: 12px;
+                                        color: Palette.ink;
+                                        overflow: elide;
+                                        vertical-alignment: center;
+                                    }
+                                }
+                            }
+                        }
+
+                        // 文件明细表头（固定状态/大小/修改时间列宽，确保所有文件行像素级对齐）
+                        Rectangle {
+                            height: 30px;
+                            border-radius: 6px;
+                            background: Palette.page-bg;
+
+                            HorizontalLayout {
+                                padding-left: 10px;
+                                padding-right: 10px;
+                                spacing: 8px;
+
+                                Text { horizontal-stretch: 1; min-width: 0px; text: "组件文件"; font-size: 11px; font-weight: 600; color: Palette.muted; vertical-alignment: center; }
+                                Text { width: 56px; text: "状态"; font-size: 11px; font-weight: 600; color: Palette.muted; horizontal-alignment: center; vertical-alignment: center; }
+                                Text { width: 84px; text: "大小"; font-size: 11px; font-weight: 600; color: Palette.muted; horizontal-alignment: right; vertical-alignment: center; }
+                                Text { width: 148px; text: "修改时间"; font-size: 11px; font-weight: 600; color: Palette.muted; horizontal-alignment: right; vertical-alignment: center; }
+                            }
+                        }
+
+                        if root.deployed-files.length == 0: Text {
+                            text: "点击「刷新状态」扫描本机组件文件。";
+                            font-size: 12px;
+                            color: Palette.muted;
+                        }
+
+                        for file in root.deployed-files: VerticalLayout {
+                            spacing: 0px;
+
+                            HorizontalLayout {
+                                padding-left: 10px;
+                                padding-right: 10px;
+                                padding-top: 7px;
+                                padding-bottom: 7px;
+                                spacing: 8px;
+
+                                Text { horizontal-stretch: 1; min-width: 0px; text: file.name; font-size: 12px; color: Palette.ink; vertical-alignment: center; overflow: elide; }
+                                Text {
+                                    width: 56px;
+                                    text: file.status-text;
+                                    font-size: 12px;
+                                    font-weight: 600;
+                                    color: file.exists ? Palette.success-ink : Palette.error-ink;
+                                    horizontal-alignment: center;
+                                    vertical-alignment: center;
+                                }
+                                Text { width: 84px; text: file.size-text; font-size: 12px; color: Palette.muted; horizontal-alignment: right; vertical-alignment: center; }
+                                Text { width: 148px; text: file.modified-text; font-size: 12px; color: Palette.muted; horizontal-alignment: right; vertical-alignment: center; }
+                            }
+
+                            ImeRule {}
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

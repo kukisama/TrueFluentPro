@@ -1,0 +1,283 @@
+// 关于页签（简洁介绍 + 纯 GitHub 图标入口 + 更新日志 + 底部彻底退出按钮）
+
+import { ScrollView } from "std-widgets.slint";
+import { MdBlockRow } from "models.slint";
+import { Palette, ImeCard, ImeRule, ImeButton, CloudPill } from "widgets.slint";
+
+export component AboutTab inherits VerticalLayout {
+    in property <string> version-text: "独立版 v1.0.7";
+    in property <[MdBlockRow]> changelog-blocks;
+
+    // 供多 DPI 自动化布局回归校验卡片与按钮零重叠
+    out property <length> layout-changelog-card-h: changelog-card.height;
+    out property <length> layout-changelog-body-h: changelog-body.preferred-height;
+    out property <length> layout-changelog-card-bottom: changelog-card.y + changelog-card.height;
+    out property <length> layout-quit-row-top: quit-row.y;
+    out property <length> layout-viewport-h: scroll.content-height;
+
+    callback open-repo();
+    callback app-quit();
+
+    property <length> card-inner-width: max(200px, scroll.visible-width - 88px);
+
+    spacing: 0px;
+
+    VerticalLayout {
+        padding-left: 24px;
+        padding-right: 24px;
+        padding-top: 20px;
+        padding-bottom: 12px;
+        spacing: 4px;
+
+        Text {
+            text: "关于";
+            font-size: 24px;
+            font-weight: 600;
+            color: Palette.ink;
+        }
+    }
+
+    scroll := ScrollView {
+        vertical-stretch: 1;
+
+        VerticalLayout {
+            width: scroll.visible-width;
+            padding-left: 24px;
+            padding-right: 24px;
+            padding-top: 4px;
+            padding-bottom: 24px;
+            spacing: 16px;
+            alignment: start;
+
+            // 品牌与简介卡片
+            ImeCard {
+                VerticalLayout {
+                    padding: 20px;
+                    spacing: 14px;
+
+                    HorizontalLayout {
+                        spacing: 12px;
+                        alignment: space-between;
+
+                        HorizontalLayout {
+                            spacing: 12px;
+                            alignment: start;
+
+                            Rectangle {
+                                width: 42px;
+                                height: 42px;
+                                border-radius: 10px;
+                                background: @linear-gradient(180deg, #2D87FF 0%, #1C6BFA 100%);
+
+                                Text {
+                                    text: "译";
+                                    font-size: 20px;
+                                    font-weight: 700;
+                                    color: #FFFFFF;
+                                    horizontal-alignment: center;
+                                    vertical-alignment: center;
+                                }
+                            }
+
+                            VerticalLayout {
+                                spacing: 4px;
+                                alignment: center;
+
+                                HorizontalLayout {
+                                    spacing: 8px;
+                                    alignment: start;
+
+                                    Text {
+                                        text: "译见pro · 独立语音输入法";
+                                        font-size: 17px;
+                                        font-weight: 600;
+                                        color: Palette.ink;
+                                        vertical-alignment: center;
+                                    }
+
+                                    CloudPill {
+                                        text: root.version-text;
+                                    }
+                                }
+
+                                Text {
+                                    text: "Windows 独立语音识别与实时翻译输入法";
+                                    font-size: 12px;
+                                    color: Palette.muted;
+                                }
+                            }
+                        }
+
+                        // 纯 GitHub 图标按钮（点击直达仓库）
+                        Rectangle {
+                            width: 38px;
+                            height: 38px;
+                            y: (parent.height - self.height) / 2;
+                            border-radius: 9px;
+                            border-width: 1px;
+                            border-color: gh-ta.has-hover ? Palette.blue : Palette.line;
+                            background: gh-ta.pressed ? Palette.selected-bg : gh-ta.has-hover ? Palette.hover-bg : Palette.page-bg;
+
+                            Path {
+                                width: 20px;
+                                height: 20px;
+                                x: 9px;
+                                y: 9px;
+                                viewbox-x: 0;
+                                viewbox-y: 0;
+                                viewbox-width: 16;
+                                viewbox-height: 16;
+                                fill: gh-ta.has-hover ? Palette.blue : Palette.ink;
+                                commands: "M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27.68 0 1.36.09 2 .27 1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.013 8.013 0 0016 8c0-4.42-3.58-8-8-8z";
+                            }
+
+                            gh-ta := TouchArea {
+                                mouse-cursor: pointer;
+                                clicked => { root.open-repo(); }
+                            }
+                        }
+                    }
+
+                    ImeRule {}
+
+                    VerticalLayout {
+                        spacing: 6px;
+
+                        Text {
+                            width: root.card-inner-width;
+                            text: "基于 C++ 原生 TSF 输入法框架与 Rust 轻量守护进程构建，独立于主程序运行。";
+                            font-size: 13px;
+                            color: Palette.ink;
+                            wrap: word-wrap;
+                        }
+
+                        Text {
+                            width: root.card-inner-width;
+                            text: "密钥经 Windows DPAPI 本机加密存储，用量统计与可选原文仅保存在本机数据库。";
+                            font-size: 13px;
+                            color: Palette.muted;
+                            wrap: word-wrap;
+                        }
+                    }
+                }
+            }
+
+            // 更新日志卡片（所有折行 Text 显式绑定 card-inner-width，确保 Slint 首轮即算准真实多行高度）
+            changelog-card := ImeCard {
+                changelog-body := VerticalLayout {
+                    padding: 20px;
+                    spacing: 12px;
+
+                    Text {
+                        text: "更新日志";
+                        font-size: 17px;
+                        font-weight: 600;
+                        color: Palette.ink;
+                    }
+
+                    ImeRule {}
+
+                    VerticalLayout {
+                        spacing: 8px;
+
+                        for block in root.changelog-blocks: VerticalLayout {
+                            if block.kind == 0: Text {
+                                width: root.card-inner-width;
+                                text: block.text;
+                                font-size: 16px;
+                                font-weight: 700;
+                                color: Palette.ink;
+                                wrap: word-wrap;
+                            }
+
+                            if block.kind == 1: VerticalLayout {
+                                padding-top: 6px;
+                                spacing: 4px;
+
+                                Text {
+                                    width: root.card-inner-width;
+                                    text: block.text;
+                                    font-size: 15px;
+                                    font-weight: 600;
+                                    color: Palette.blue;
+                                    wrap: word-wrap;
+                                }
+                            }
+
+                            if block.kind == 2: Text {
+                                width: root.card-inner-width;
+                                text: block.text;
+                                font-size: 14px;
+                                font-weight: 600;
+                                color: Palette.ink;
+                                wrap: word-wrap;
+                            }
+
+                            if block.kind == 3: HorizontalLayout {
+                                spacing: 8px;
+
+                                Text {
+                                    width: 16px;
+                                    text: block.prefix;
+                                    font-size: 13px;
+                                    font-weight: 700;
+                                    color: Palette.blue;
+                                    horizontal-alignment: center;
+                                }
+
+                                Text {
+                                    width: root.card-inner-width - 24px;
+                                    text: block.text;
+                                    font-size: 13px;
+                                    color: Palette.ink;
+                                    wrap: word-wrap;
+                                }
+                            }
+
+                            if block.kind == 4: ImeRule {}
+
+                            if block.kind == 5: Text {
+                                width: root.card-inner-width;
+                                text: block.text;
+                                font-size: 13px;
+                                color: Palette.muted;
+                                wrap: word-wrap;
+                            }
+
+                            if block.kind == 6: Rectangle {
+                                border-radius: 6px;
+                                background: Palette.page-bg;
+
+                                HorizontalLayout {
+                                    padding-left: 10px;
+                                    padding-right: 10px;
+                                    padding-top: 4px;
+                                    padding-bottom: 4px;
+
+                                    Text {
+                                        width: root.card-inner-width - 20px;
+                                        text: block.text;
+                                        font-size: 12px;
+                                        color: Palette.ink;
+                                        wrap: word-wrap;
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            // 底部彻底退出配置界面按钮
+            quit-row := HorizontalLayout {
+                padding-top: 4px;
+                alignment: end;
+
+                ImeButton {
+                    text: "彻底退出配置界面";
+                    clicked => { root.app-quit(); }
+                }
+            }
+        }
+    }
+}

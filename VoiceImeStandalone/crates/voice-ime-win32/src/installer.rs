@@ -40,6 +40,16 @@ pub enum RegistrationStateKind {
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
+pub struct DeployedFileInfo {
+    pub name: String,
+    pub path: String,
+    pub exists: bool,
+    pub size_bytes: u64,
+    pub modified_epoch_secs: Option<u64>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct InstallStateSummary {
     pub is_windows: bool,
     pub state: RegistrationStateKind,
@@ -48,6 +58,16 @@ pub struct InstallStateSummary {
     pub maintenance_active: bool,
     pub installed_architectures: Vec<String>,
     pub version_text: String,
+    #[serde(default)]
+    pub install_dir: String,
+    #[serde(default)]
+    pub package_hash: String,
+    #[serde(default)]
+    pub autostart_enabled: bool,
+    #[serde(default)]
+    pub autostart_command: String,
+    #[serde(default)]
+    pub files: Vec<DeployedFileInfo>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -191,6 +211,11 @@ impl VoiceImeInstaller {
                 maintenance_active: false,
                 installed_architectures: Vec::new(),
                 version_text: ver,
+                install_dir: String::new(),
+                package_hash: String::new(),
+                autostart_enabled: false,
+                autostart_command: String::new(),
+                files: Vec::new(),
             };
         }
 
@@ -230,18 +255,15 @@ impl VoiceImeInstaller {
         for entry in &archs {
             let helper = self.resolve_usable_helper(entry);
             if !helper.exists() {
-                return InstallStateSummary {
-                    is_windows: true,
-                    state: RegistrationStateKind::Unknown,
-                    status_text: format!(
+                let mut summary = status_unavailable(
+                    ver,
+                    format!(
                         "尚未发现 {} 原生组件产物，请先执行构建脚本编译原生层。",
                         entry.architecture
                     ),
-                    requires_admin: true,
-                    maintenance_active: false,
-                    installed_architectures: Vec::new(),
-                    version_text: ver,
-                };
+                );
+                populate_local_deployment_details(&mut summary, &manifest, &self.app_base_dir);
+                return summary;
             }
             match run_helper(&helper, &["--status", &entry.dll_path]) {
                 Ok((code, stdout)) if code == 0 || code == 1 => {
@@ -260,15 +282,12 @@ impl VoiceImeInstaller {
                     }
                 }
                 _ => {
-                    return InstallStateSummary {
-                        is_windows: true,
-                        state: RegistrationStateKind::Unknown,
-                        status_text: "原生注册助手返回了无法识别的状态，请检查组件版本。".into(),
-                        requires_admin: true,
-                        maintenance_active: false,
-                        installed_architectures: Vec::new(),
-                        version_text: ver,
-                    };
+                    let mut summary = status_unavailable(
+                        ver,
+                        "原生注册助手返回了无法识别的状态，请检查组件版本。".into(),
+                    );
+                    populate_local_deployment_details(&mut summary, &manifest, &self.app_base_dir);
+                    return summary;
                 }
             }
         }
@@ -305,7 +324,7 @@ impl VoiceImeInstaller {
             _ => "状态未知".into(),
         };
 
-        InstallStateSummary {
+        let mut summary = InstallStateSummary {
             is_windows: true,
             state,
             status_text,
@@ -313,7 +332,14 @@ impl VoiceImeInstaller {
             maintenance_active: maintenance,
             installed_architectures: registered_archs,
             version_text: ver,
-        }
+            install_dir: String::new(),
+            package_hash: String::new(),
+            autostart_enabled: false,
+            autostart_command: String::new(),
+            files: Vec::new(),
+        };
+        populate_local_deployment_details(&mut summary, &manifest, &self.app_base_dir);
+        summary
     }
 
     /// 执行安装/修复或卸载：若当前未提权且请求 `allow_uac = true`，通过同 SID UAC 提权执行。
@@ -462,8 +488,11 @@ impl VoiceImeInstaller {
         for (_, rel, hash) in &planned {
             digest.update(format!("{}:{hash}\n", rel.display()));
         }
-        let hash = hex::encode(digest.finalize());
-        let package = root.join(&hash);
+        let full_hash = hex::encode(digest.finalize());
+        // 使用「版本号 + 8 位内容 ID」命名部署目录（如 v1.0.4-a1b2c3d4）：
+        // 既避免 64 位长路径，又保证不提升版本号重新编译测试时自动落入新目录隔离占用 DLL。
+        let package_id = format!("v{}-{}", env!("CARGO_PKG_VERSION"), &full_hash[..8]);
+        let package = root.join(&package_id);
         for (src, rel, expected) in planned {
             let dst = package.join(rel);
             guard_local_path(&dst)?;
@@ -488,7 +517,7 @@ impl VoiceImeInstaller {
         Ok(InstallManifest {
             version: 1,
             phase: "installing".into(),
-            package_hash: hash,
+            package_hash: package_id,
             owner_sid: sid.into(),
             host_path: package.join(StandaloneIdentityContract::HOST_EXE_NAME).to_string_lossy().into_owned(),
             entries: archs.iter().map(|arch| {
@@ -597,9 +626,161 @@ fn verify_worker_caller(_pid: &str, _start: &str) -> bool { false }
 
 fn status_unavailable(version_text: String, status_text: String) -> InstallStateSummary {
     InstallStateSummary {
-        is_windows: cfg!(windows), state: RegistrationStateKind::Unknown, status_text,
-        requires_admin: true, maintenance_active: false, installed_architectures: Vec::new(), version_text,
+        is_windows: cfg!(windows),
+        state: RegistrationStateKind::Unknown,
+        status_text,
+        requires_admin: true,
+        maintenance_active: false,
+        installed_architectures: Vec::new(),
+        version_text,
+        install_dir: String::new(),
+        package_hash: String::new(),
+        autostart_enabled: false,
+        autostart_command: String::new(),
+        files: Vec::new(),
     }
+}
+
+fn inspect_deployed_file(name: impl Into<String>, path: &Path) -> DeployedFileInfo {
+    match fs::metadata(path) {
+        Ok(meta) if meta.is_file() => {
+            let modified_epoch_secs = meta
+                .modified()
+                .ok()
+                .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+                .map(|d| d.as_secs());
+            DeployedFileInfo {
+                name: name.into(),
+                path: path.to_string_lossy().into_owned(),
+                exists: true,
+                size_bytes: meta.len(),
+                modified_epoch_secs,
+            }
+        }
+        _ => DeployedFileInfo {
+            name: name.into(),
+            path: path.to_string_lossy().into_owned(),
+            exists: false,
+            size_bytes: 0,
+            modified_epoch_secs: None,
+        },
+    }
+}
+
+fn populate_local_deployment_details(
+    summary: &mut InstallStateSummary,
+    manifest: &InstallManifest,
+    fallback_base: &Path,
+) {
+    let autostart = read_user_run_autostart();
+    summary.autostart_enabled = autostart.is_some();
+    summary.autostart_command = autostart.unwrap_or_default();
+
+    let (base_dir, hash) = if !manifest.host_path.is_empty() {
+        let dir = Path::new(&manifest.host_path)
+            .parent()
+            .map(Path::to_path_buf)
+            .unwrap_or_else(|| fallback_base.to_path_buf());
+        (dir, manifest.package_hash.clone())
+    } else {
+        (fallback_base.to_path_buf(), String::new())
+    };
+    summary.install_dir = base_dir.to_string_lossy().into_owned();
+    summary.package_hash = hash;
+
+    let mut files = vec![
+        inspect_deployed_file(
+            StandaloneIdentityContract::HOST_EXE_NAME,
+            &base_dir.join(StandaloneIdentityContract::HOST_EXE_NAME),
+        ),
+        inspect_deployed_file(
+            StandaloneIdentityContract::TOOLS_EXE_NAME,
+            &base_dir.join(StandaloneIdentityContract::TOOLS_EXE_NAME),
+        ),
+    ];
+    let sqlite_path = base_dir.join("TrueFluentVoiceImeSqlite.dll");
+    if sqlite_path.exists() || cfg!(feature = "private-sqlite") {
+        files.push(inspect_deployed_file("TrueFluentVoiceImeSqlite.dll", &sqlite_path));
+    }
+    if !manifest.entries.is_empty() {
+        for entry in &manifest.entries {
+            files.push(inspect_deployed_file(
+                format!("{}/{}", entry.architecture, StandaloneIdentityContract::DLL_FILE_NAME),
+                Path::new(&entry.dll_path),
+            ));
+        }
+    } else {
+        for arch in ["win-x64", "win-x86"] {
+            let candidate = base_dir
+                .join("voice-ime")
+                .join(arch)
+                .join(StandaloneIdentityContract::DLL_FILE_NAME);
+            files.push(inspect_deployed_file(
+                format!("{arch}/{}", StandaloneIdentityContract::DLL_FILE_NAME),
+                &candidate,
+            ));
+        }
+    }
+    summary.files = files;
+}
+
+#[cfg(windows)]
+fn read_user_run_autostart() -> Option<String> {
+    use windows_sys::Win32::Foundation::ERROR_SUCCESS;
+    use windows_sys::Win32::System::Registry::{
+        RegCloseKey, RegOpenKeyExW, RegQueryValueExW, HKEY, HKEY_CURRENT_USER, KEY_QUERY_VALUE,
+        REG_SZ,
+    };
+
+    let wide_subkey: Vec<u16> = AUTOSTART_RUN_SUBKEY
+        .encode_utf16()
+        .chain(std::iter::once(0))
+        .collect();
+    let wide_name: Vec<u16> = AUTOSTART_VALUE_NAME
+        .encode_utf16()
+        .chain(std::iter::once(0))
+        .collect();
+    unsafe {
+        let mut hkey: HKEY = std::ptr::null_mut();
+        if RegOpenKeyExW(
+            HKEY_CURRENT_USER,
+            wide_subkey.as_ptr(),
+            0,
+            KEY_QUERY_VALUE,
+            &mut hkey,
+        ) != ERROR_SUCCESS
+        {
+            return None;
+        }
+        let mut buf = vec![0u16; 2048];
+        let mut byte_len = (buf.len() * std::mem::size_of::<u16>()) as u32;
+        let mut kind: u32 = 0;
+        let status = RegQueryValueExW(
+            hkey,
+            wide_name.as_ptr(),
+            std::ptr::null_mut(),
+            &mut kind,
+            buf.as_mut_ptr() as *mut u8,
+            &mut byte_len,
+        );
+        RegCloseKey(hkey);
+        if status != ERROR_SUCCESS || kind != REG_SZ || byte_len < 2 {
+            return None;
+        }
+        let units = (byte_len as usize) / std::mem::size_of::<u16>();
+        let trimmed = buf[..units.min(buf.len())]
+            .iter()
+            .copied()
+            .take_while(|&c| c != 0)
+            .collect::<Vec<u16>>();
+        let s = String::from_utf16_lossy(&trimmed);
+        if s.trim().is_empty() { None } else { Some(s) }
+    }
+}
+
+#[cfg(not(windows))]
+fn read_user_run_autostart() -> Option<String> {
+    None
 }
 
 fn fail_op(message: String) -> InstallOperationResult {
@@ -629,6 +810,25 @@ fn required_architectures() -> Result<&'static [&'static str], String> {
 #[cfg(not(windows))]
 fn required_architectures() -> Result<&'static [&'static str], String> { Err("仅支持 Windows。".into()) }
 
+fn is_valid_package_id(id: &str) -> bool {
+    // 兼容历史 64 位 SHA-256 目录，同时支持新版 `v<x.y.z>-<8..16位hex>` 目录。
+    if id.len() == 64 && id.bytes().all(|b| b.is_ascii_hexdigit()) {
+        return true;
+    }
+    let Some(rest) = id.strip_prefix('v') else {
+        return false;
+    };
+    let Some((ver, short_id)) = rest.split_once('-') else {
+        return false;
+    };
+    let ver_ok = !ver.is_empty()
+        && ver.len() <= 24
+        && ver.split('.').all(|part| !part.is_empty() && part.bytes().all(|b| b.is_ascii_digit()));
+    let id_ok = (8..=16).contains(&short_id.len())
+        && short_id.bytes().all(|b| b.is_ascii_hexdigit());
+    ver_ok && id_ok
+}
+
 fn validate_manifest(manifest: &InstallManifest, root: &Path) -> Result<(), String> {
     let invalid = || "安装记录与本程序的受控部署路径不符，已停止维护。".to_string();
     if manifest.version != 1 {
@@ -640,7 +840,7 @@ fn validate_manifest(manifest: &InstallManifest, root: &Path) -> Result<(), Stri
     }
     if manifest.entries.is_empty() || manifest.owner_sid.is_empty()
         || !matches!(manifest.phase.as_str(), "installing" | "installed")
-        || manifest.package_hash.len() != 64 || !manifest.package_hash.bytes().all(|b| b.is_ascii_hexdigit()) {
+        || !is_valid_package_id(&manifest.package_hash) {
         return Err(invalid());
     }
     let package = root.join(&manifest.package_hash);
@@ -883,4 +1083,17 @@ fn user_run_autostart_roundtrip_on_isolated_key() {
     unsafe {
         let _ = RegDeleteKeyW(HKEY_CURRENT_USER, wide.as_ptr());
     }
+}
+
+#[test]
+fn package_id_validation_supports_versioned_short_id_and_legacy_sha256() {
+    assert!(is_valid_package_id("v1.0.4-319b79cd"));
+    assert!(is_valid_package_id("v2.10.0-abcdef0123456789"));
+    assert!(is_valid_package_id(
+        "319b79cd0dfb4b08f6e98965d379bfa3bc8d3acb28d9d18fee9bbcf88adfcc6c"
+    ));
+    assert!(!is_valid_package_id("v1.0.4-short"));
+    assert!(!is_valid_package_id("v1.0.4-../evil00"));
+    assert!(!is_valid_package_id("../v1.0.4-319b79cd"));
+    assert!(!is_valid_package_id(""));
 }
