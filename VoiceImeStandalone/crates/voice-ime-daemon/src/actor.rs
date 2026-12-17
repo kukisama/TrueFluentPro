@@ -35,7 +35,6 @@ const NO_TEXT_INACTIVITY_TIMEOUT: Duration = Duration::from_secs(60);
 const USAGE_CHECKPOINT_INTERVAL: Duration = Duration::from_secs(15);
 const HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(5);
 const TARGET_REBIND_GRACE: Duration = Duration::from_millis(350);
-const PREWARM_HANDOFF_BUDGET: Duration = Duration::from_millis(150);
 const PREWARM_REFRESH_AGE: Duration = Duration::from_secs(35);
 const MAX_CONCURRENT_PEERS: usize = 64;
 const GENERIC_ERROR_TEXT: &str = "语音输入已中断，请在输入法设置中检查语音终结点与麦克风后重试。";
@@ -670,12 +669,12 @@ impl SharedDaemonActor {
                 let _ = prev.await;
             }
             let warm = if let Some(mut pending) = pending_warm {
+                // 直接接力等待已在进行中的预热连接（其内部自带 START_TIMEOUT 上限，且可随时被 stop_rx 中止），
+                // 避免切换输入法后立刻按 F8 时白等 150ms 又放弃预热从零重连。
                 tokio::select! {
                     biased;
                     _ = &mut stop_rx => return,
-                    result = tokio::time::timeout(PREWARM_HANDOFF_BUDGET, &mut pending.task) => {
-                        result.ok().and_then(Result::ok).flatten()
-                    }
+                    result = &mut pending.task => result.ok().flatten(),
                 }
             } else { None };
             if matches!(stop_rx.try_recv(), Err(oneshot::error::TryRecvError::Empty)) {

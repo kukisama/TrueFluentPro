@@ -75,6 +75,8 @@ cpal = "0.15.3"
 [profile.release]
 lto = "thin"
 opt-level = "s"
+strip = "symbols"
+codegen-units = 1
 
 # Keep the audio callback and PCM resampler optimized for throughput.
 [profile.release.package.cpal]

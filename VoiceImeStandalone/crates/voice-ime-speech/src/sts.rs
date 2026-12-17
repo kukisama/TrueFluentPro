@@ -4,7 +4,7 @@
 //! 与中国区世纪互联 21Vianet (`https://<region>.api.cognitive.azure.cn/sts/v1.0/issueToken`)。
 
 use std::collections::HashMap;
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 use std::time::{Duration, Instant};
 
 use serde::{Deserialize, Serialize};
@@ -36,19 +36,21 @@ struct CachedToken {
 #[derive(Clone, Default)]
 pub struct StsTokenCache {
     entries: Arc<Mutex<HashMap<String, CachedToken>>>,
-    client: reqwest::Client,
+    client: Arc<OnceLock<reqwest::Client>>,
 }
 
 impl StsTokenCache {
     pub fn new() -> Self {
-        let client = reqwest::Client::builder()
-            .timeout(STS_HTTP_TIMEOUT)
-            .build()
-            .unwrap_or_default();
-        Self {
-            entries: Arc::new(Mutex::new(HashMap::new())),
-            client,
-        }
+        Self::default()
+    }
+
+    fn http_client(&self) -> &reqwest::Client {
+        self.client.get_or_init(|| {
+            reqwest::Client::builder()
+                .timeout(STS_HTTP_TIMEOUT)
+                .build()
+                .unwrap_or_default()
+        })
     }
 
     /// 获取或签发 STS ******
@@ -67,7 +69,7 @@ impl StsTokenCache {
             }
         }
 
-        let token = issue_sts_token(&self.client, &endpoint.sts_issue_token_url, subscription_key)
+        let token = issue_sts_token(self.http_client(), &endpoint.sts_issue_token_url, subscription_key)
             .await
             .map_err(|(_, msg)| msg)?;
 
@@ -115,7 +117,7 @@ impl StsTokenCache {
         };
 
         let started = Instant::now();
-        match issue_sts_token(&self.client, &resolved.sts_issue_token_url, trimmed_key).await {
+        match issue_sts_token(self.http_client(), &resolved.sts_issue_token_url, trimmed_key).await {
             Ok(token) => {
                 let elapsed = started.elapsed().as_millis() as u64;
                 let cache_key = Self::make_cache_key(&resolved.sts_issue_token_url, trimmed_key);

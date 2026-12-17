@@ -92,13 +92,14 @@ pub trait SpeechEngineFactory: Send + Sync {
 pub struct UspSpeechEngineFactory {
     sts: StsTokenCache,
     audio: Arc<dyn AudioCaptureProvider>,
-    /// 是否强制先拉取 STS Token（生产环境默认开启以提前校验密钥并缓存 JWT）。
+    /// 是否强制先拉取 STS Token；默认关闭，直接随 WebSocket 握手携带 `Ocp-Apim-Subscription-Key`，
+    /// 省去首次录音前的一次同步 HTTPS STS 往返延迟。
     use_sts_token: bool,
 }
 
 impl Default for UspSpeechEngineFactory {
     fn default() -> Self {
-        Self::new(StsTokenCache::new(), Arc::new(SystemAudioProvider), true)
+        Self::new(StsTokenCache::new(), Arc::new(SystemAudioProvider), false)
     }
 }
 
@@ -251,20 +252,31 @@ async fn run_usp_session(
     };
 
     let context = build_speech_context_json(&cfg);
+    let context_frame = format_usp_text_message("speech.context", &request_id, &context);
+
+    // WebSocket 握手成功后，并发推进 WASAPI 麦克风初始化与 speech.context 发送，
+    // 既缩短按 F8 到就绪的延迟，又保证未连通前不提前开麦；任意退出路径均等待采集线程彻底释放。
+    let device_id = cfg.microphone_device_id.clone();
+    let mut opening = tokio::task::spawn_blocking(move || audio_provider.start_capture(&device_id));
+
     let sent = tokio::select! {
         biased;
-        _ = &mut stop_rx => return,
-        result = tokio::time::timeout(START_TIMEOUT, ws.send(Message::Text(
-            format_usp_text_message("speech.context", &request_id, &context).into()))) => matches!(result, Ok(Ok(()))),
+        _ = &mut stop_rx => {
+            if let Ok(Ok((_, mut capture))) = opening.await {
+                capture.stop();
+            }
+            return;
+        }
+        result = tokio::time::timeout(START_TIMEOUT, ws.send(Message::Text(context_frame.into()))) => matches!(result, Ok(Ok(()))),
     };
     if !sent {
+        if let Ok(Ok((_, mut capture))) = opening.await {
+            capture.stop();
+        }
         let _ = events_tx.send(SpeechEvent::Failed { message: "发送语音上下文失败。".into() });
         return;
     }
 
-    // WASAPI 初始化是阻塞操作。等线程返回并释放采集后，才允许下一次录音。
-    let device_id = cfg.microphone_device_id.clone();
-    let mut opening = tokio::task::spawn_blocking(move || audio_provider.start_capture(&device_id));
     let capture = tokio::select! {
         biased;
         _ = &mut stop_rx => {

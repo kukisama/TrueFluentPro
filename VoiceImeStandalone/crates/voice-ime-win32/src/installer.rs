@@ -385,6 +385,7 @@ impl VoiceImeInstaller {
                 guard_local_path(gate)?;
                 fs::remove_file(gate).map_err(|e| format!("无法清除已卸载输入法的维护门禁：{e}"))?;
             }
+            let _ = sync_user_run_autostart(None);
             return Ok("此输入法未注册，无需卸载。".into());
         }
         let mut next = if install {
@@ -424,11 +425,14 @@ impl VoiceImeInstaller {
             next.phase = "installed".into();
         }
         Self::write_manifest(&next)?;
+        // 同步标准用户级登录自启（HKCU\...\Run）：任务管理器「启动应用」透明可见，
+        // 登录后静默常驻后台，消除首次 Win+Space 切换时的进程冷启动与杀软同步扫描等待。
+        let _ = sync_user_run_autostart(if install { Some(&next.host_path) } else { None });
         fs::remove_file(gate).map_err(|e| format!("无法清除维护门禁，请点击修复重试：{e}"))?;
         Ok(if install {
-            "已注册独立语音输入法。切换到「译见pro语音输入法」后按 F8 听写。".into()
+            "已注册独立语音输入法并开启登录静默常驻。切换到「译见pro语音输入法」后按 F8 听写。".into()
         } else {
-            "已卸载独立输入法的 Windows 登记。程序文件、个人配置及用量统计保留。".into()
+            "已卸载独立输入法的 Windows 登记并移除开机自启。程序文件、个人配置及用量统计保留。".into()
         })
     }
 
@@ -760,5 +764,123 @@ fn launch_runas_and_wait(exe: &Path, params: &str) -> Result<u32, String> {
             && GetExitCodeProcess(info.hProcess, &mut code) != 0;
         CloseHandle(info.hProcess);
         if completed { Ok(code) } else { Err("无法确认管理员维护结果。".into()) }
+    }
+}
+
+const AUTOSTART_RUN_SUBKEY: &str = r"Software\Microsoft\Windows\CurrentVersion\Run";
+const AUTOSTART_VALUE_NAME: &str = "TrueFluentVoiceImeHost";
+
+fn format_autostart_command(host_path: &str) -> String {
+    format!("\"{host_path}\" --daemon")
+}
+
+/// 同步当前用户的标准 Windows 登录自启项（`HKCU\...\Run`）。
+///
+/// - 安装/更新：写入带引号的绝对路径 + `--daemon`；
+/// - 卸载：删除同名键值（不存在则视为已清理）。
+#[cfg(windows)]
+pub fn sync_user_run_autostart(host_path: Option<&str>) -> Result<(), String> {
+    sync_user_run_autostart_in(AUTOSTART_RUN_SUBKEY, AUTOSTART_VALUE_NAME, host_path)
+}
+
+#[cfg(not(windows))]
+pub fn sync_user_run_autostart(_host_path: Option<&str>) -> Result<(), String> {
+    Ok(())
+}
+
+#[cfg(windows)]
+fn sync_user_run_autostart_in(
+    subkey: &str,
+    value_name: &str,
+    host_path: Option<&str>,
+) -> Result<(), String> {
+    use windows_sys::Win32::Foundation::{ERROR_FILE_NOT_FOUND, ERROR_SUCCESS};
+    use windows_sys::Win32::System::Registry::{
+        RegCloseKey, RegCreateKeyExW, RegDeleteValueW, RegOpenKeyExW, RegSetValueExW,
+        HKEY, HKEY_CURRENT_USER, KEY_SET_VALUE, REG_OPTION_NON_VOLATILE, REG_SZ,
+    };
+
+    let wide_subkey: Vec<u16> = subkey.encode_utf16().chain(std::iter::once(0)).collect();
+    let wide_name: Vec<u16> = value_name.encode_utf16().chain(std::iter::once(0)).collect();
+
+    unsafe {
+        let mut hkey: HKEY = std::ptr::null_mut();
+        match host_path {
+            Some(path) => {
+                let status = RegCreateKeyExW(
+                    HKEY_CURRENT_USER,
+                    wide_subkey.as_ptr(),
+                    0,
+                    std::ptr::null(),
+                    REG_OPTION_NON_VOLATILE,
+                    KEY_SET_VALUE,
+                    std::ptr::null(),
+                    &mut hkey,
+                    std::ptr::null_mut(),
+                );
+                if status != ERROR_SUCCESS {
+                    return Err(format!("无法打开用户启动项注册表键（错误码 {status}）。"));
+                }
+                let cmd = format_autostart_command(path);
+                let wide_cmd: Vec<u16> = cmd.encode_utf16().chain(std::iter::once(0)).collect();
+                let byte_len = (wide_cmd.len() * std::mem::size_of::<u16>()) as u32;
+                let set_status = RegSetValueExW(
+                    hkey,
+                    wide_name.as_ptr(),
+                    0,
+                    REG_SZ,
+                    wide_cmd.as_ptr() as *const u8,
+                    byte_len,
+                );
+                RegCloseKey(hkey);
+                if set_status != ERROR_SUCCESS {
+                    return Err(format!("无法写入用户开机自启项（错误码 {set_status}）。"));
+                }
+                Ok(())
+            }
+            None => {
+                let status = RegOpenKeyExW(
+                    HKEY_CURRENT_USER,
+                    wide_subkey.as_ptr(),
+                    0,
+                    KEY_SET_VALUE,
+                    &mut hkey,
+                );
+                if status == ERROR_FILE_NOT_FOUND {
+                    return Ok(());
+                }
+                if status != ERROR_SUCCESS {
+                    return Err(format!("无法打开用户启动项注册表键（错误码 {status}）。"));
+                }
+                let del_status = RegDeleteValueW(hkey, wide_name.as_ptr());
+                RegCloseKey(hkey);
+                if del_status == ERROR_SUCCESS || del_status == ERROR_FILE_NOT_FOUND {
+                    Ok(())
+                } else {
+                    Err(format!("无法移除用户开机自启项（错误码 {del_status}）。"))
+                }
+            }
+        }
+    }
+}
+
+#[cfg(all(test, windows))]
+#[test]
+fn user_run_autostart_roundtrip_on_isolated_key() {
+    use windows_sys::Win32::System::Registry::{RegDeleteKeyW, HKEY_CURRENT_USER};
+
+    let test_key = format!(r"Software\TrueFluentVoiceImeTestRun-{}", uuid::Uuid::new_v4());
+    let sample = r"C:\Program Files\TrueFluentVoiceIme\abc\TrueFluentVoiceImeHost.exe";
+    assert_eq!(
+        format_autostart_command(sample),
+        "\"C:\\Program Files\\TrueFluentVoiceIme\\abc\\TrueFluentVoiceImeHost.exe\" --daemon"
+    );
+    sync_user_run_autostart_in(&test_key, AUTOSTART_VALUE_NAME, Some(sample)).unwrap();
+    sync_user_run_autostart_in(&test_key, AUTOSTART_VALUE_NAME, None).unwrap();
+    // 再次删除不存在的键应幂等成功
+    sync_user_run_autostart_in(&test_key, AUTOSTART_VALUE_NAME, None).unwrap();
+    let wide: Vec<u16> = test_key.encode_utf16().chain(std::iter::once(0)).collect();
+    unsafe {
+        let _ = RegDeleteKeyW(HKEY_CURRENT_USER, wide.as_ptr());
     }
 }

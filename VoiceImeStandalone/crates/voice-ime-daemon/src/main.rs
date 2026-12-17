@@ -104,10 +104,17 @@ async fn run_shared_daemon() -> i32 {
     let dll_path = installer.packaged_native_dll(VoiceImeInstaller::current_arch_folder());
 
     let toolbar: Arc<dyn ToolbarDriver> = if dll_path.exists() {
-        match Win32NativeToolbarDriver::spawn(dll_path, toolbar_tx).await {
-            Ok(driver) => Arc::new(driver),
+        match Win32NativeToolbarDriver::spawn_nonblocking(dll_path, toolbar_tx) {
+            Ok((driver, ready_rx)) => {
+                tokio::spawn(async move {
+                    if let Ok(Err(e)) = ready_rx.await {
+                        tracing::warn!(%e, "原生悬浮条后台初始化失败，保持无窗口后台模式");
+                    }
+                });
+                Arc::new(driver)
+            }
             Err(e) => {
-                tracing::warn!(%e, "原生悬浮条加载失败，回退无窗口后台模式");
+                tracing::warn!(%e, "原生悬浮条启动失败，回退无窗口后台模式");
                 Arc::new(NoopToolbarDriver)
             }
         }

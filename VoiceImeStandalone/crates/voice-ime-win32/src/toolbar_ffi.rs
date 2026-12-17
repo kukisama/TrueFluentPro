@@ -75,11 +75,12 @@ struct BridgeState {
 }
 
 impl Win32NativeToolbarDriver {
-    /// 启动专用 COM STA 线程创建原生悬浮条，等待就绪后返回驱动句柄。
-    pub async fn spawn(
+    /// 非阻塞启动专用 COM STA 线程：立即返回驱动句柄，使命名管道监听无需等待 DLL/GDI+ 加载。
+    /// 后台初始化完成后会自动重放期间缓存的悬浮条可见性、录音状态与隐私指示灯状态。
+    pub fn spawn_nonblocking(
         dll_path: PathBuf,
         action_tx: mpsc::UnboundedSender<ToolbarAction>,
-    ) -> Result<Self, String> {
+    ) -> Result<(Self, oneshot::Receiver<Result<(), String>>), String> {
         crate::paths::guard_local_path(&dll_path)?;
         let inner = Arc::new(Mutex::new(BridgeState {
             closing: false,
@@ -116,14 +117,25 @@ impl Win32NativeToolbarDriver {
             let _ = done_tx.send(());
         }
 
+        Ok((
+            Self {
+                inner,
+                completion_rx: Mutex::new(Some(done_rx)),
+            },
+            ready_rx,
+        ))
+    }
+
+    /// 启动专用 COM STA 线程创建原生悬浮条，等待就绪后返回驱动句柄。
+    pub async fn spawn(
+        dll_path: PathBuf,
+        action_tx: mpsc::UnboundedSender<ToolbarAction>,
+    ) -> Result<Self, String> {
+        let (driver, ready_rx) = Self::spawn_nonblocking(dll_path, action_tx)?;
         ready_rx
             .await
             .map_err(|_| "原生悬浮条初始化通道异常关闭。".to_string())??;
-
-        Ok(Self {
-            inner,
-            completion_rx: Mutex::new(Some(done_rx)),
-        })
+        Ok(driver)
     }
 
     pub async fn shutdown(&self) {
