@@ -1,6 +1,9 @@
 // Windows 发布构建隐藏控制台黑框
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+use std::fs::{self, File, OpenOptions};
+use std::io::{self, Write};
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use tokio::sync::mpsc;
 use tracing_subscriber::{filter::Targets, prelude::*};
@@ -30,14 +33,27 @@ async fn main() {
         std::process::exit(code);
     }
 
+    let config_store = ConfigStore::default_store();
+    let debug_enabled = config_store
+        .load_readonly()
+        .map(|config| config.enable_debug_logging)
+        .unwrap_or(true);
+    let data_dir = standalone_local_data_dir();
+    let log_path = prepare_diagnostic_log(&data_dir, debug_enabled);
+    let debug_config_path = config_store.path().to_path_buf();
     let filter = std::env::var("RUST_LOG").ok()
         .and_then(|value| value.parse::<Targets>().ok())
         .unwrap_or_else(|| Targets::new().with_default(tracing::Level::WARN)
-            .with_target("voice_ime_daemon", tracing::Level::INFO));
+            .with_target("TrueFluentVoiceImeHost", tracing::Level::INFO)
+            .with_target("voice_ime_daemon", tracing::Level::INFO)
+            .with_target("voice_ime_win32", tracing::Level::INFO));
     tracing_subscriber::registry()
-        .with(tracing_subscriber::fmt::layer())
+        .with(tracing_subscriber::fmt::layer()
+            .with_ansi(false)
+            .with_writer(move || DiagnosticWriter::open(&debug_config_path, &log_path)))
         .with(filter)
         .init();
+    tracing::info!(version = env!("CARGO_PKG_VERSION"), pid = std::process::id(), "语音输入法后台启动");
 
     // 2. 标准共享语音守护进程模式 (`--daemon` 或默认无参启动)
     if !args.is_empty() && !(args.len() == 1 && args[0] == "--daemon") {
@@ -57,6 +73,7 @@ async fn run_shared_daemon() -> i32 {
     };
     let maintenance = MaintenanceGate::new(gate_path);
     if maintenance.is_active() {
+        tracing::info!("检测到维护锁，后台正常退出");
         return 0;
     }
 
@@ -64,8 +81,14 @@ async fn run_shared_daemon() -> i32 {
     let owner_lock_path = data_dir.join(format!("owner-{}.lock", identity.session_id));
     let owner_lock = match ExclusiveFileLock::try_acquire(&owner_lock_path) {
         Ok(Some(lock)) => lock,
-        Ok(None) => return 0, // 同一会话已有活跃守护进程，直接退出由客户端连接同一确定性管道
-        Err(_) => return 1,
+        Ok(None) => {
+            tracing::info!(session_id = identity.session_id, "同一会话已有后台实例");
+            return 0;
+        }
+        Err(error) => {
+            tracing::error!(%error, "无法获取后台单实例锁");
+            return 1;
+        }
     };
 
     if maintenance.is_active() {
@@ -104,6 +127,7 @@ async fn run_shared_daemon() -> i32 {
     let dll_path = installer.packaged_native_dll(VoiceImeInstaller::current_arch_folder());
 
     let toolbar: Arc<dyn ToolbarDriver> = if dll_path.exists() {
+        tracing::info!(dll = %dll_path.display(), "发现原生悬浮条组件");
         match Win32NativeToolbarDriver::spawn_nonblocking(dll_path, toolbar_tx) {
             Ok((driver, ready_rx)) => {
                 tokio::spawn(async move {
@@ -119,6 +143,7 @@ async fn run_shared_daemon() -> i32 {
             }
         }
     } else {
+        tracing::error!(dll = %dll_path.display(), "未找到原生悬浮条组件，进入无窗口后台模式");
         Arc::new(NoopToolbarDriver)
     };
 
@@ -135,6 +160,7 @@ async fn run_shared_daemon() -> i32 {
     );
 
     let pipe_name = StandaloneIdentityContract::shared_pipe_name(identity.session_id, &identity.sid);
+    tracing::info!(session_id = identity.session_id, "后台初始化完成，开始监听输入法客户端");
     let mut accept_task = spawn_pipe_accept_loop(pipe_name, identity.sid, daemon_handle.clone());
 
     tokio::select! {
@@ -148,6 +174,61 @@ async fn run_shared_daemon() -> i32 {
     let _ = std::fs::remove_file(receipt_path);
     drop(owner_lock);
     0
+}
+
+const MAX_DIAGNOSTIC_LOG_BYTES: u64 = 4 * 1024 * 1024;
+
+fn prepare_diagnostic_log(data_dir: &Path, enabled: bool) -> PathBuf {
+    let log_dir = data_dir.join("logs");
+    let log_path = log_dir.join("host.log");
+    if !enabled {
+        return log_path;
+    }
+    let _ = fs::create_dir_all(&log_dir);
+    if fs::metadata(&log_path).map(|meta| meta.len()).unwrap_or(0) >= MAX_DIAGNOSTIC_LOG_BYTES {
+        let previous = log_dir.join("host.previous.log");
+        let _ = fs::remove_file(&previous);
+        let _ = fs::rename(&log_path, previous);
+    }
+    log_path
+}
+
+struct DiagnosticWriter(Option<File>);
+
+impl DiagnosticWriter {
+    fn open(config_path: &Path, path: &Path) -> Self {
+        if !diagnostic_logging_enabled(config_path) {
+            return Self(None);
+        }
+        if let Some(parent) = path.parent() {
+            let _ = fs::create_dir_all(parent);
+        }
+        Self(OpenOptions::new().create(true).append(true).open(path).ok())
+    }
+}
+
+fn diagnostic_logging_enabled(config_path: &Path) -> bool {
+    fs::read(config_path)
+        .ok()
+        .and_then(|bytes| serde_json::from_slice::<serde_json::Value>(&bytes).ok())
+        .and_then(|value| value.get("enableDebugLogging").and_then(|flag| flag.as_bool()))
+        .unwrap_or(true)
+}
+
+impl Write for DiagnosticWriter {
+    fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
+        match self.0.as_mut() {
+            Some(file) => file.write(buf),
+            None => Ok(buf.len()),
+        }
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        match self.0.as_mut() {
+            Some(file) => file.flush(),
+            None => Ok(()),
+        }
+    }
 }
 
 #[cfg(windows)]

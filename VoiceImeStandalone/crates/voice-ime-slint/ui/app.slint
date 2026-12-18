@@ -21,7 +21,7 @@ export component ToolsWindow inherits Window {
 
     // 主页签: 0=用量, 1=语言与翻译, 2=设置, 3=关于
     in-out property <int> active-tab: 2;
-    in property <string> version-label: "独立版 v1.0.7";
+    in property <string> version-label: "独立版 v1.0.8";
     in-out property <bool> is-maximized: false;
 
     // 设置页绑定
@@ -46,6 +46,7 @@ export component ToolsWindow inherits Window {
     in property <bool> loading-mics: false;
     in property <string> mic-count-status: "";
     in-out property <bool> enable-prewarm: true;
+    in-out property <bool> enable-debug-logging: true;
     in-out property <string> end-silence-text: "0.8";
     in-out property <bool> filter-particles: false;
     in property <string> install-status-text: "正在查询输入法安装状态…";
@@ -150,6 +151,7 @@ export component ToolsWindow inherits Window {
     callback delete-subscription(string);
     callback refresh-subscriptions();
     callback refresh-microphones();
+    callback open-debug-log-folder();
     callback general-settings-changed();
     callback step-end-silence(float);
     callback request-install(bool);
@@ -427,6 +429,7 @@ export component ToolsWindow inherits Window {
                     loading-mics: root.loading-mics;
                     mic-count-status: root.mic-count-status;
                     enable-prewarm <=> root.enable-prewarm;
+                    enable-debug-logging <=> root.enable-debug-logging;
                     end-silence-text <=> root.end-silence-text;
                     filter-particles <=> root.filter-particles;
                     install-status-text: root.install-status-text;
@@ -455,6 +458,7 @@ export component ToolsWindow inherits Window {
                     delete-subscription(id) => { root.delete-subscription(id); }
                     refresh-subscriptions => { root.refresh-subscriptions(); }
                     refresh-microphones => { root.refresh-microphones(); }
+                    open-debug-log-folder => { root.open-debug-log-folder(); }
                     general-settings-changed => { root.general-settings-changed(); }
                     step-end-silence(delta) => { root.step-end-silence(delta); }
                     request-install(install) => { root.request-install(install); }

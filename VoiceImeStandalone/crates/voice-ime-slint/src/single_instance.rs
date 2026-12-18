@@ -136,3 +136,41 @@ pub fn open_external_url(url: &str) {
         let _ = std::process::Command::new("xdg-open").arg(url).spawn();
     }
 }
+
+/// 使用操作系统标准外壳打开本地目录；只接受已存在目录，不经 cmd/PowerShell。
+pub fn open_local_directory(path: &std::path::Path) -> bool {
+    if !path.is_dir() {
+        return false;
+    }
+    #[cfg(windows)]
+    {
+        use std::os::windows::ffi::OsStrExt;
+        use std::ptr::{null, null_mut};
+        use windows_sys::Win32::UI::Shell::ShellExecuteW;
+        use windows_sys::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
+
+        let verb: Vec<u16> = "open\0".encode_utf16().collect();
+        let target: Vec<u16> = path.as_os_str().encode_wide().chain(std::iter::once(0)).collect();
+        let result = unsafe {
+            ShellExecuteW(
+                null_mut(),
+                verb.as_ptr(),
+                target.as_ptr(),
+                null(),
+                null(),
+                SW_SHOWNORMAL,
+            )
+        };
+        return result as isize > 32;
+    }
+    #[cfg(target_os = "macos")]
+    {
+        return std::process::Command::new("open").arg(path).spawn().is_ok();
+    }
+    #[cfg(all(unix, not(target_os = "macos")))]
+    {
+        return std::process::Command::new("xdg-open").arg(path).spawn().is_ok();
+    }
+    #[allow(unreachable_code)]
+    false
+}

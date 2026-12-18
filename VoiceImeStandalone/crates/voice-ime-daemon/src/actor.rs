@@ -394,6 +394,7 @@ impl SharedDaemonActor {
     }
 
     fn handle_toolbar_action(&mut self, action: ToolbarAction) {
+        tracing::info!(?action, "收到原生悬浮条事件");
         match action {
             ToolbarAction::ToggleRecording => self.toggle_recording(),
             ToolbarAction::ProfileSelected(true) => {
@@ -438,6 +439,7 @@ impl SharedDaemonActor {
                 self.unbind(peer_id, Some(generation));
             }
             ClientCommand::Deselected { generation } => {
+                tracing::info!(peer_id, generation, "TSF 客户端报告输入法已取消选择");
                 if generation < current_gen {
                     return;
                 }
@@ -453,6 +455,7 @@ impl SharedDaemonActor {
                 }
             }
             ClientCommand::Selected { generation } => {
+                tracing::info!(peer_id, generation, "TSF 客户端报告输入法已选择");
                 if !self.verifier.is_foreground(client_pid, thread_id) || generation < current_gen {
                     return;
                 }

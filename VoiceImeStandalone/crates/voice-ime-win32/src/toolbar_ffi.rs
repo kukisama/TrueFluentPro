@@ -208,6 +208,7 @@ fn sta_thread_main(
     state: Arc<Mutex<BridgeState>>,
     ready_tx: oneshot::Sender<Result<(), String>>,
 ) {
+    tracing::info!(dll = %dll_path.display(), "开始初始化原生悬浮条线程");
     use std::ffi::c_void;
     use std::os::windows::ffi::OsStrExt;
     use std::ptr::{null, null_mut};
@@ -231,6 +232,7 @@ fn sta_thread_main(
         if ctx.is_null() {
             return;
         }
+        tracing::info!(kind, value, "收到原生悬浮条回调");
         let sender = &*(ctx as *const mpsc::UnboundedSender<ToolbarAction>);
         if let Some(action) = ToolbarAction::from_raw(kind, value) {
             let _ = sender.send(action);
@@ -240,6 +242,7 @@ fn sta_thread_main(
     unsafe {
         let hr = CoInitializeEx(null(), COINIT_APARTMENTTHREADED as u32);
         if hr < 0 {
+            tracing::error!(hresult = hr, "初始化悬浮条 COM STA 单元失败");
             let _ = ready_tx.send(Err("初始化悬浮条 COM STA 单元失败。".into()));
             return;
         }
@@ -255,6 +258,7 @@ fn sta_thread_main(
             LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR | LOAD_LIBRARY_SEARCH_SYSTEM32,
         );
         if module.is_null() {
+            tracing::error!(dll = %dll_path.display(), os_error = %std::io::Error::last_os_error(), "无法加载原生输入法组件");
             CoUninitialize();
             let _ = ready_tx.send(Err(format!(
                 "无法加载原生输入法组件 {}，请检查构建产物是否完整。",
@@ -289,6 +293,7 @@ fn sta_thread_main(
 
         let handle = create_fn(on_toolbar_callback, ctx_ptr);
         if handle.is_null() {
+            tracing::error!(dll = %dll_path.display(), "原生组件未能创建悬浮条实例");
             drop(boxed_tx);
             FreeLibrary(module);
             CoUninitialize();
@@ -321,8 +326,10 @@ fn sta_thread_main(
         }
 
         let _ = ready_tx.send(Ok(()));
+        tracing::info!(dll = %dll_path.display(), "原生悬浮条初始化成功，进入消息循环");
         // 阻塞泵送原生消息循环，直到收到 VoiceImeToolbarClose
         let _ = run_fn(handle);
+        tracing::info!("原生悬浮条消息循环已退出");
 
         {
             let mut guard = state.lock().unwrap();

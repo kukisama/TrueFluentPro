@@ -33,6 +33,7 @@ export component SettingsTab inherits VerticalLayout {
     in property <bool> loading-mics: false;
     in property <string> mic-count-status: "";
     in-out property <bool> enable-prewarm: true;
+    in-out property <bool> enable-debug-logging: true;
 
     // Sheet 2: 断句
     in-out property <string> end-silence-text: "0.8";
@@ -65,6 +66,7 @@ export component SettingsTab inherits VerticalLayout {
     callback delete-subscription(string);
     callback refresh-subscriptions();
     callback refresh-microphones();
+    callback open-debug-log-folder();
     callback general-settings-changed();
     callback step-end-silence(float);
     callback request-install(bool);
@@ -519,6 +521,48 @@ export component SettingsTab inherits VerticalLayout {
                             text: root.mic-count-status;
                             font-size: 12px;
                             color: Palette.muted;
+                        }
+
+                        ImeRule {}
+
+                        HorizontalLayout {
+                            spacing: 12px;
+                            alignment: space-between;
+
+                            VerticalLayout {
+                                horizontal-stretch: 1;
+                                spacing: 3px;
+
+                                Text {
+                                    text: "诊断日志（Debug）";
+                                    font-size: 14px;
+                                    font-weight: 500;
+                                    color: Palette.ink;
+                                }
+
+                                Text {
+                                    text: "默认开启，保存启动、输入法切换与悬浮条错误；不记录订阅密钥和识别原文。日志位于本地应用数据 TrueFluentVoiceIme\\logs。";
+                                    font-size: 12px;
+                                    color: Palette.muted;
+                                    wrap: word-wrap;
+                                }
+                            }
+
+                            HorizontalLayout {
+                                spacing: 8px;
+                                alignment: center;
+
+                                ImeButton {
+                                    text: "打开日志目录";
+                                    compact: true;
+                                    clicked => { root.open-debug-log-folder(); }
+                                }
+
+                                ImeToggle {
+                                    checked <=> root.enable-debug-logging;
+                                    toggled(_) => { root.general-settings-changed(); }
+                                }
+                            }
                         }
                     }
                 }

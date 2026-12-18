@@ -23,7 +23,7 @@ use voice_ime_storage::{ReportAvailability, UsageReport};
 
 use crate::format::{format_bytes, format_duration, format_epoch_local, format_number, now_hms};
 use crate::markdown::{load_changelog_markdown, parse_markdown_blocks};
-use crate::single_instance::open_external_url;
+use crate::single_instance::{open_external_url, open_local_directory};
 use crate::{
     BarItem, DeployedFileRow, DistItem, MdBlockRow, SessionRow, SubscriptionRow, ToolsWindow,
     UtteranceRow,
@@ -407,6 +407,24 @@ pub fn bind_window(
     }
     {
         let w = window.as_weak();
+        window.on_open_debug_log_folder(move || {
+            let Some(win) = w.upgrade() else { return };
+            let log_dir = voice_ime_config::store::default_standalone_data_dir().join("logs");
+            let result = std::fs::create_dir_all(&log_dir)
+                .map_err(|error| error.to_string())
+                .and_then(|_| {
+                    open_local_directory(&log_dir)
+                        .then_some(())
+                        .ok_or_else(|| "系统未能打开日志目录".to_string())
+                });
+            win.set_settings_save_status(match result {
+                Ok(()) => format!("已打开日志目录：{}", log_dir.display()).into(),
+                Err(error) => format!("打开日志目录失败：{error}").into(),
+            });
+        });
+    }
+    {
+        let w = window.as_weak();
         let st = Rc::clone(&state);
         window.on_general_settings_changed(move || {
             if let Some(win) = w.upgrade() {
@@ -697,6 +715,7 @@ fn apply_settings_snapshot(
     render_microphones(win, state, &snap.microphone_device_id);
 
     win.set_enable_prewarm(snap.enable_prewarm);
+    win.set_enable_debug_logging(snap.enable_debug_logging);
     win.set_end_silence_text(format!("{:.1}", snap.end_silence_timeout_seconds).into());
     win.set_filter_particles(snap.filter_modal_particles);
     win.set_can_import_legacy(snap.can_import_legacy);
@@ -816,6 +835,7 @@ fn save_general_now(win: &ToolsWindow, state: &Rc<RefCell<UiState>>) {
         active_subscription_id: active_sub_id,
         microphone_device_id: mic_id,
         enable_prewarm: win.get_enable_prewarm(),
+        enable_debug_logging: win.get_enable_debug_logging(),
         end_silence_timeout_seconds: silence,
         filter_modal_particles: win.get_filter_particles(),
     };

@@ -74,11 +74,11 @@ class ToolbarBridge final : public ITfInputProcessorProfileActivationSink {
                     self->suppressedByWindow = false;
                     self->Notify(2, 0);
                 }
-            } else if (!visible && self->suppressedByWindow && !self->closing && !IsSuppressedWindow(GetForegroundWindow())) {
+            } else if (!visible && !self->closing && !IsSuppressedWindow(GetForegroundWindow()) && isOwnActive()) {
+                // 登录启动时 TSF/前台窗口可能尚未就绪，一次性 timer 2 会错过首次激活。
+                // 常驻巡检必须同时负责 hidden -> visible，不能只在“曾被窗口抑制”时恢复。
                 self->suppressedByWindow = false;
-                if (isOwnActive()) {
-                    self->Notify(2, 1);
-                }
+                self->Notify(2, 1);
             }
             return 0;
         }

@@ -37,6 +37,7 @@ pub struct SettingsPageSnapshot {
     pub subscriptions: Vec<SubscriptionDto>,
     pub microphone_device_id: String,
     pub enable_prewarm: bool,
+    pub enable_debug_logging: bool,
     pub end_silence_timeout_seconds: f64,
     pub filter_modal_particles: bool,
     pub can_import_legacy: bool,
@@ -48,6 +49,7 @@ pub struct GeneralSettingsUpdate {
     pub active_subscription_id: String,
     pub microphone_device_id: String,
     pub enable_prewarm: bool,
+    pub enable_debug_logging: bool,
     pub end_silence_timeout_seconds: f64,
     pub filter_modal_particles: bool,
 }
@@ -101,6 +103,7 @@ pub fn load_settings_snapshot(store: &ConfigStore) -> Result<SettingsPageSnapsho
         subscriptions,
         microphone_device_id: cfg.microphone_device_id,
         enable_prewarm: cfg.enable_prewarm,
+        enable_debug_logging: cfg.enable_debug_logging,
         end_silence_timeout_seconds: cfg.end_silence_timeout_seconds,
         filter_modal_particles: cfg.filter_modal_particles,
         can_import_legacy: default_truefluentpro_config_path().is_some(),
@@ -124,6 +127,7 @@ pub fn save_general_settings(
         cfg.active_subscription_id = id.to_string();
         cfg.microphone_device_id = update.microphone_device_id.trim().to_string();
         cfg.enable_prewarm = update.enable_prewarm;
+        cfg.enable_debug_logging = update.enable_debug_logging;
         cfg.end_silence_timeout_seconds = (update.end_silence_timeout_seconds * 10.0).round() / 10.0;
         cfg.filter_modal_particles = update.filter_modal_particles;
         Ok(())

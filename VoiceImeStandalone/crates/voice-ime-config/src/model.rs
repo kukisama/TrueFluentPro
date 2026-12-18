@@ -56,6 +56,9 @@ pub struct StandaloneConfig {
     /// 切换到输入法时后台零费用预热 STS 令牌与连接（默认开启）
     #[serde(default = "default_true")]
     pub enable_prewarm: bool,
+    /// 是否保存本地诊断日志（默认开启；不记录订阅密钥与识别原文）
+    #[serde(default = "default_true")]
+    pub enable_debug_logging: bool,
     /// 当前选中的微软 Speech 订阅 ID（为空时默认选第一条已启用订阅）
     #[serde(default)]
     pub active_subscription_id: String,
@@ -103,6 +106,7 @@ impl Default for StandaloneConfig {
         Self {
             schema_version: 1,
             enable_prewarm: true,
+            enable_debug_logging: true,
             active_subscription_id: String::new(),
             subscriptions: Vec::new(),
             microphone_device_id: String::new(),
@@ -197,4 +201,15 @@ impl StandaloneConfig {
         })
     }
 
+}
+
+#[cfg(test)]
+mod tests {
+    use super::StandaloneConfig;
+
+    #[test]
+    fn older_config_without_debug_flag_enables_diagnostics() {
+        let config: StandaloneConfig = serde_json::from_str(r#"{"schemaVersion":1}"#).unwrap();
+        assert!(config.enable_debug_logging);
+    }
 }
