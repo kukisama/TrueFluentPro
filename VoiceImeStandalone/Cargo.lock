@@ -7626,7 +7626,7 @@ checksum = "0b928f33d975fc6ad9f86c8f283853ad26bdd5b10b7f1542aa2fa15e2289105a"
 
 [[package]]
 name = "voice-ime-config"
-version = "1.0.8"
+version = "1.0.10"
 dependencies = [
  "base64 0.22.1",
  "dirs 5.0.1",
@@ -7640,7 +7640,7 @@ dependencies = [
 
 [[package]]
 name = "voice-ime-controller"
-version = "1.0.8"
+version = "1.0.10"
 dependencies = [
  "serde",
  "serde_json",
@@ -7653,7 +7653,7 @@ dependencies = [
 
 [[package]]
 name = "voice-ime-daemon"
-version = "1.0.8"
+version = "1.0.10"
 dependencies = [
  "serde_json",
  "tokio",
@@ -7670,7 +7670,7 @@ dependencies = [
 
 [[package]]
 name = "voice-ime-protocol"
-version = "1.0.8"
+version = "1.0.10"
 dependencies = [
  "thiserror 2.0.21",
  "tokio",
@@ -7678,7 +7678,7 @@ dependencies = [
 
 [[package]]
 name = "voice-ime-slint"
-version = "1.0.8"
+version = "1.0.10"
 dependencies = [
  "chrono",
  "rusqlite",
@@ -7698,7 +7698,7 @@ dependencies = [
 
 [[package]]
 name = "voice-ime-speech"
-version = "1.0.8"
+version = "1.0.10"
 dependencies = [
  "chrono",
  "cpal",
@@ -7719,7 +7719,7 @@ dependencies = [
 
 [[package]]
 name = "voice-ime-storage"
-version = "1.0.8"
+version = "1.0.10"
 dependencies = [
  "chrono",
  "dirs 5.0.1",
@@ -7733,7 +7733,7 @@ dependencies = [
 
 [[package]]
 name = "voice-ime-tauri"
-version = "1.0.8"
+version = "1.0.10"
 dependencies = [
  "serde",
  "serde_json",
@@ -7751,7 +7751,7 @@ dependencies = [
 
 [[package]]
 name = "voice-ime-win32"
-version = "1.0.8"
+version = "1.0.10"
 dependencies = [
  "dirs 5.0.1",
  "hex",

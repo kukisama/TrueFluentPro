@@ -6,6 +6,11 @@ pub trait PipePeerVerifier: Send + Sync {
 
     /// 验证指定客户端进程当前是否真正拥有 Windows 前台焦点窗口（`GetForegroundWindow`）。
     fn is_foreground(&self, client_pid: u32, declared_thread_id: u32) -> bool;
+
+    /// Visibility requires the focused input thread, not merely a window in the same process.
+    fn is_focused_input_thread(&self, client_pid: u32, thread_id: u32) -> bool {
+        self.is_foreground(client_pid, thread_id)
+    }
 }
 
 /// 生产环境基于 Win32 内核句柄、SessionId、TokenUser SID 与 `GetForegroundWindow` 的验证器。
@@ -67,6 +72,34 @@ impl PipePeerVerifier for Win32PeerVerifier {
         {
             true
         }
+    }
+
+    fn is_focused_input_thread(&self, client_pid: u32, thread_id: u32) -> bool {
+        #[cfg(windows)]
+        {
+            use windows_sys::Win32::UI::WindowsAndMessaging::{
+                GetForegroundWindow, GetGUIThreadInfo, GetWindowThreadProcessId, GUITHREADINFO,
+            };
+            unsafe {
+                let foreground = GetForegroundWindow();
+                if foreground.is_null() || client_pid == 0 || thread_id == 0 {
+                    return false;
+                }
+                let mut gui = GUITHREADINFO {
+                    cbSize: std::mem::size_of::<GUITHREADINFO>() as u32,
+                    ..std::mem::zeroed()
+                };
+                if GetGUIThreadInfo(0, &mut gui) == 0 {
+                    return false;
+                }
+                let input = if gui.hwndFocus.is_null() { foreground } else { gui.hwndFocus };
+                let mut input_pid = 0;
+                let input_thread = GetWindowThreadProcessId(input, &mut input_pid);
+                input_thread == thread_id && input_pid == client_pid && GetForegroundWindow() == foreground
+            }
+        }
+        #[cfg(not(windows))]
+        self.is_foreground(client_pid, thread_id)
     }
 }
 

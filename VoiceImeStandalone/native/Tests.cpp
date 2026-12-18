@@ -8,6 +8,7 @@ bool TestStandalonePipeIo();
 
 using BridgeUpdateFn = void (WINAPI*)(void*, BOOL, int, BOOL, BOOL);
 using BridgeCloseFn = void (WINAPI*)(void*);
+using BridgeCallback = void (WINAPI*)(int, int, void*);
 struct BridgeWork { void* handle; BridgeUpdateFn update; BridgeCloseFn close; };
 DWORD WINAPI CloseBridge(void* value) {
     auto* work = static_cast<BridgeWork*>(value);
@@ -63,7 +64,7 @@ int wmain(int argc, wchar_t** argv) {
         using UnloadFn = HRESULT (WINAPI*)();
         auto get = reinterpret_cast<FactoryFn>(GetProcAddress(dll, "DllGetClassObject"));
         auto unload = reinterpret_cast<UnloadFn>(GetProcAddress(dll, "DllCanUnloadNow"));
-        using BridgeCreateFn = void* (WINAPI*)(void (*)(int, int, void*), void*);
+        using BridgeCreateFn = void* (WINAPI*)(BridgeCallback, void*);
         using BridgeRunFn = int (WINAPI*)(void*);
         auto createBridge = reinterpret_cast<BridgeCreateFn>(GetProcAddress(dll, "VoiceImeToolbarCreate"));
         auto updateBridge = reinterpret_cast<BridgeUpdateFn>(GetProcAddress(dll, "VoiceImeToolbarUpdate"));
@@ -98,7 +99,7 @@ int wmain(int argc, wchar_t** argv) {
             check(unload() == S_OK, "COM release balances references");
             if (createBridge && updateBridge && runBridge && closeBridge) {
                 void* handle = createBridge(nullptr, nullptr);
-                check(handle && unload() == S_FALSE, "owner STA bridge creates, advises TSF and prevents module unload");
+                check(handle && unload() == S_FALSE, "presentation-only STA bridge creates and prevents module unload");
                 if (handle) {
                     BridgeWork work{handle, updateBridge, closeBridge};
                     HANDLE thread = CreateThread(nullptr, 0, CloseBridge, &work, 0, nullptr);

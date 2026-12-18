@@ -10,8 +10,6 @@ use tokio::sync::{mpsc, oneshot};
 pub enum ToolbarAction {
     /// `1`：点击悬浮条麦克风切换开始/停止录音。
     ToggleRecording,
-    /// `2`：TSF 键盘输入法激活状态变化（`true`=切到本输入法，`false`=切走或进入受抑制窗口）。
-    ProfileSelected(bool),
     /// `3`：点击悬浮条齿轮图标 → 打开「设置」页签。
     OpenSettings,
     /// `4`：用户在隐私确认框中确认开启/关闭原文历史记录。
@@ -26,8 +24,7 @@ impl ToolbarAction {
     pub fn from_raw(kind: i32, value: i32) -> Option<Self> {
         match (kind, value) {
             (1, _) => Some(ToolbarAction::ToggleRecording),
-            (2, 1) => Some(ToolbarAction::ProfileSelected(true)),
-            (2, 0) => Some(ToolbarAction::ProfileSelected(false)),
+            // Kind 2 was sourced by a background STA and cannot establish foreground selection.
             (3, _) => Some(ToolbarAction::OpenSettings),
             (4, 1) => Some(ToolbarAction::SetHistoryConsent(true)),
             (4, 0) => Some(ToolbarAction::SetHistoryConsent(false)),

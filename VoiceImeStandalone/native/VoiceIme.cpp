@@ -100,6 +100,7 @@ class Service final : public Ime::TextService, public ITfThreadFocusSink, public
     friend struct OfflineEditAccess; // Only the standalone test EXE can inject offline text under a real TSF lock.
 #endif
     ComPtr<ITfThreadMgr> manager;
+    ComPtr<ITfKeystrokeMgr> keystrokes;
     ComPtr<ITfInputProcessorProfileMgr> profiles;
     ComPtr<ITfContext> context;
     ComPtr<ITfComposition> composition;
@@ -113,6 +114,7 @@ class Service final : public Ime::TextService, public ITfThreadFocusSink, public
     ITfContext* keyContext = nullptr; // Borrowed only for a synchronous framework key dispatch.
     bool suppressSentence = false, ownEdit = false, probePending = false;
     bool targetBound = false, selectedAnnounced = false;
+    ULONGLONG lastSelectionNotice = 0;
     uint64_t audioEpoch = 0;
     KeyLatch latch;
     uint64_t generation = 0;
@@ -206,11 +208,21 @@ class Service final : public Ime::TextService, public ITfThreadFocusSink, public
     bool SelectedForeground() {
         return ActualForeground() && IsVoiceProfileSelected();
     }
+    bool OtherServiceOwnsKeyboard() {
+        CLSID owner{};
+        return keystrokes && keystrokes->GetForeground(&owner) == S_OK && owner != VoiceClsid;
+    }
     void UpdateToolbar(bool stopped = false, bool error = false) {
         (void)stopped; (void)error;
-        // Shared owner alone presents UI. L is independent of context/editability.
-        if (!selectedAnnounced && run && SelectedForeground())
+        // Renew on the existing context timer even if TSF missed an activation callback.
+        // A selected profile or matching HKL alone does not establish keyboard ownership.
+        const auto now = GetTickCount64();
+        CLSID owner{};
+        if (run && (!selectedAnnounced || now - lastSelectionNotice >= 400) && SelectedForeground() &&
+            keystrokes && keystrokes->GetForeground(&owner) == S_OK && owner == VoiceClsid) {
             selectedAnnounced = SendSharedCommand(run, 'L', generation);
+            if (selectedAnnounced) lastSelectionNotice = now;
+        }
     }
     void ToggleRecording() {
         if (active) {
@@ -269,7 +281,8 @@ class Service final : public Ime::TextService, public ITfThreadFocusSink, public
         return true;
     }
     void RefreshContext() {
-        if (selectedAnnounced && ((profiles && !IsVoiceProfileSelected()) || IsSuppressedWindow(GetForegroundWindow()))) {
+        if (selectedAnnounced && ((profiles && !IsVoiceProfileSelected()) || IsSuppressedWindow(GetForegroundWindow()) ||
+            (ActualForeground() && OtherServiceOwnsKeyboard()))) {
             selectedAnnounced = false; latch.down = false;
             DropTarget();
             SendSharedCommand(run, 'D', generation);
@@ -307,7 +320,7 @@ class Service final : public Ime::TextService, public ITfThreadFocusSink, public
     void DropTarget() {
         const uint64_t old = generation;
         const bool bound = targetBound;
-        ++generation; targetBound = false; probePending = false; selectedAnnounced = false;
+        ++generation; targetBound = false; probePending = false;
         FinishComposition(); suppressSentence = false;
         if (bound) SendSharedCommand(run, 'U', old);
     }
@@ -422,6 +435,7 @@ public:
     void onActivate() override {
         manager = threadMgr(); client = clientId();
         activationResult = CoCreateInstance(CLSID_TF_InputProcessorProfiles, nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(&profiles));
+        manager.As(&keystrokes);
         if (SUCCEEDED(activationResult)) activationResult = CreateWindows() ? S_OK : E_FAIL;
         // libIME2 owns the thread/key/compartment sinks. Only bridge the missing
         // thread-focus notification; context edit/status sinks have one owner below.
@@ -442,11 +456,11 @@ public:
         Unadvise(context.Get(), editCookie); Unadvise(context.Get(), statusCookie); context.Reset();
         Unadvise(manager.Get(), focusCookie);
         Unadvise(manager.Get(), profileCookie);
-        manager.Reset(); profiles.Reset(); client = TF_CLIENTID_NULL; keyContext = nullptr;
+        keystrokes.Reset(); manager.Reset(); profiles.Reset(); client = TF_CLIENTID_NULL; keyContext = nullptr;
         DestroyWindows();
     }
     void onSetFocus() override { foreground = true; selectedAnnounced = false; EnsureConnection(); RefreshContext(); }
-    void onKillFocus() override { foreground = false; latch.down = false; DropTarget(); }
+    void onKillFocus() override { foreground = false; latch.down = false; selectedAnnounced = false; DropTarget(); }
     void onLangProfileActivated(REFGUID profile) override {
         if (profile == VoiceProfile && manager) {
             BOOL focused = FALSE; manager->IsThreadFocus(&focused); foreground = focused != FALSE;
@@ -502,17 +516,18 @@ public:
     STDMETHODIMP OnActivated(DWORD type, LANGID language, REFCLSID clsid, REFGUID category,
         REFGUID profile, HKL hkl, DWORD flags) override {
         AddRef(); // Advice/callback teardown cannot delete the current call's receiver.
-        if ((flags & TF_IPSINK_FLAG_ACTIVE) &&
+        const bool own = type == TF_PROFILETYPE_INPUTPROCESSOR && clsid == VoiceClsid &&
+            profile == VoiceProfile && language == 0x0804;
+        const bool activeProfile = (flags & TF_IPSINK_FLAG_ACTIVE) != 0;
+        if (own && activeProfile) {
+            selectedAnnounced = false; EnsureConnection(); RefreshContext();
+        } else if (own || (activeProfile &&
             ((type == TF_PROFILETYPE_INPUTPROCESSOR && (category == GUID_TFCAT_TIP_KEYBOARD || category == GUID{}) &&
                 clsid != GUID{} && profile != GUID{} && language != 0) ||
-                (type == TF_PROFILETYPE_KEYBOARDLAYOUT && hkl))) {
-            if (type == TF_PROFILETYPE_INPUTPROCESSOR && clsid == VoiceClsid && profile == VoiceProfile && language == 0x0804) {
-                selectedAnnounced = false; EnsureConnection(); RefreshContext();
-            } else {
-                selectedAnnounced = false; latch.down = false;
-                DropTarget();
-                SendSharedCommand(run, 'D', generation);
-            }
+                (type == TF_PROFILETYPE_KEYBOARDLAYOUT && hkl)))) {
+            selectedAnnounced = false; latch.down = false;
+            DropTarget();
+            SendSharedCommand(run, 'D', generation);
         }
         Release(); return S_OK;
     }

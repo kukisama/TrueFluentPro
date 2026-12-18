@@ -35,6 +35,8 @@ const NO_TEXT_INACTIVITY_TIMEOUT: Duration = Duration::from_secs(60);
 const USAGE_CHECKPOINT_INTERVAL: Duration = Duration::from_secs(15);
 const HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(5);
 const TARGET_REBIND_GRACE: Duration = Duration::from_millis(350);
+const TOOLBAR_SELECTION_TIMEOUT: Duration = Duration::from_millis(1250);
+const TOOLBAR_FOCUS_CHECK: Duration = Duration::from_millis(100);
 const PREWARM_REFRESH_AGE: Duration = Duration::from_secs(35);
 const MAX_CONCURRENT_PEERS: usize = 64;
 const GENERIC_ERROR_TEXT: &str = "语音输入已中断，请在输入法设置中检查语音终结点与麦克风后重试。";
@@ -196,6 +198,7 @@ pub struct SharedDaemonActor {
 
     peers: HashMap<PeerId, PeerRecord>,
     selection: Option<TargetBinding>,
+    toolbar_selection: Option<(PeerId, Instant)>,
     target: Option<TargetBinding>,
     target_revision: u64,
     epoch: u64,
@@ -269,6 +272,7 @@ impl SharedDaemonActor {
             self_tx: tx.clone(),
             peers: HashMap::new(),
             selection: None,
+            toolbar_selection: None,
             target: None,
             target_revision: 0,
             epoch: 0,
@@ -302,10 +306,16 @@ impl SharedDaemonActor {
 
     async fn run_loop(&mut self, mut maintenance: watch::Receiver<bool>) {
         self.sync_history_indicator();
+        let mut focus_check = tokio::time::interval(TOOLBAR_FOCUS_CHECK);
+        focus_check.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
         while !*maintenance.borrow() {
             let msg = tokio::select! {
                 biased;
                 _ = maintenance.changed() => break,
+                _ = focus_check.tick(), if self.toolbar_selection.is_some() => {
+                    self.check_toolbar_selection();
+                    continue;
+                }
                 msg = self.rx.recv() => match msg { Some(msg) => msg, None => break },
             };
             match msg {
@@ -344,6 +354,10 @@ impl SharedDaemonActor {
                         } else {
                             self.other_ime();
                         }
+                    }
+                    if self.toolbar_selection.is_some_and(|(source, _)| source == peer_id) {
+                        self.toolbar_selection = None;
+                        self.hide_toolbar("前台客户端已断开");
                     }
                     let _ = ack.send(());
                 }
@@ -397,12 +411,6 @@ impl SharedDaemonActor {
         tracing::info!(?action, "收到原生悬浮条事件");
         match action {
             ToolbarAction::ToggleRecording => self.toggle_recording(),
-            ToolbarAction::ProfileSelected(true) => {
-                self.visible = true;
-                self.update_ui();
-                self.maybe_trigger_prewarm();
-            }
-            ToolbarAction::ProfileSelected(false) => self.other_ime(),
             ToolbarAction::OpenSettings => {
                 self.discard_prewarm();
                 self.tools_launcher.open_tab(ToolsTabRequest::Settings);
@@ -448,15 +456,14 @@ impl SharedDaemonActor {
                     .map(|s| s.peer_id == peer_id && generation >= s.generation)
                     .unwrap_or(false);
                 if matches_selection
-                    || (self.selection.is_none() && self.visible)
-                    || self.verifier.is_foreground(client_pid, thread_id)
+                    || self.toolbar_selection.is_some_and(|(source, _)| source == peer_id)
+                    || self.verifier.is_focused_input_thread(client_pid, thread_id)
                 {
                     self.other_ime();
                 }
             }
             ClientCommand::Selected { generation } => {
-                tracing::info!(peer_id, generation, "TSF 客户端报告输入法已选择");
-                if !self.verifier.is_foreground(client_pid, thread_id) || generation < current_gen {
+                if !self.verifier.is_focused_input_thread(client_pid, thread_id) || generation < current_gen {
                     return;
                 }
                 if let Some(p) = self.peers.get_mut(&peer_id) {
@@ -471,9 +478,14 @@ impl SharedDaemonActor {
                     peer_id,
                     generation,
                 });
-                self.visible = true;
-                self.update_ui();
-                self.maybe_trigger_prewarm();
+                let source_changed = !self.toolbar_selection.is_some_and(|(source, _)| source == peer_id);
+                self.toolbar_selection = Some((peer_id, Instant::now()));
+                if !self.visible || source_changed {
+                    tracing::info!(peer_id, thread_id, generation, "前台 TSF 已确认译见，显示悬浮条");
+                    self.visible = true;
+                    self.update_ui();
+                    self.maybe_trigger_prewarm();
+                }
             }
             ClientCommand::BindTarget { generation } => {
                 if generation == 0
@@ -541,15 +553,37 @@ impl SharedDaemonActor {
         }
     }
 
+    fn check_toolbar_selection(&mut self) {
+        let Some((source, seen)) = self.toolbar_selection else { return };
+        if seen.elapsed() >= TOOLBAR_SELECTION_TIMEOUT {
+            tracing::info!(peer_id = source, "前台 TSF 选择确认已过期");
+            self.other_ime();
+        } else if self.visible && !self.peers.get(&source).is_some_and(|peer| {
+            self.verifier.is_focused_input_thread(peer.client_pid, peer.thread_id)
+        }) {
+            // Hide immediately, but allow the existing editor handoff to finish.
+            // Only a new foreground confirmation may show the toolbar again.
+            self.hide_toolbar("选择来源已失去前台输入焦点");
+        }
+    }
+
+    fn hide_toolbar(&mut self, reason: &str) {
+        if self.visible {
+            self.visible = false;
+            self.update_ui();
+            tracing::info!(reason, "隐藏悬浮条");
+        }
+    }
+
     fn other_ime(&mut self) {
+        self.toolbar_selection = None;
+        self.hide_toolbar("已离开译见输入法");
         self.stop_audio(StopReason::OtherIme);
         self.discard_prewarm();
         self.selection = None;
         self.target = None;
         self.target_revision += 1;
         self.fence_view.set_target(None, self.target_revision);
-        self.visible = false;
-        self.update_ui();
     }
 
     fn maybe_trigger_prewarm(&mut self) {
@@ -1129,6 +1163,66 @@ mod tests {
     async fn read_decoded(reader: &mut (impl AsyncRead + Unpin)) -> ServerFrame {
         let (k, payload) = read_raw_frame(reader).await.unwrap();
         ServerFrame::decode_payload(k, &payload).unwrap()
+    }
+
+    #[tokio::test]
+    async fn only_fresh_focused_selection_can_show_toolbar() {
+        struct FocusedThread(std::sync::atomic::AtomicU32);
+        impl PipePeerVerifier for FocusedThread {
+            fn authenticate_peer(&self, _: u32, _: u32) -> bool { true }
+            fn is_foreground(&self, _: u32, _: u32) -> bool { true } // Both threads share a process.
+            fn is_focused_input_thread(&self, _: u32, thread: u32) -> bool {
+                self.0.load(Ordering::SeqCst) == thread
+            }
+        }
+        struct ObservedToolbar(watch::Sender<bool>);
+        impl ToolbarDriver for ObservedToolbar {
+            fn update(&self, visible: bool, _: i32, _: bool, _: bool) { self.0.send_replace(visible); }
+            fn update_history(&self, _: bool, _: bool) {}
+            fn close(&self) {}
+        }
+        let dir = std::env::temp_dir().join(format!("voice_ime_selection_{}", Uuid::new_v4()));
+        let focus = Arc::new(FocusedThread(1.into()));
+        let (visible_tx, mut visible) = watch::channel(false);
+        let (_toolbar_tx, toolbar_rx) = mpsc::unbounded_channel();
+        let (handle, actor) = SharedDaemonActor::spawn(
+            Arc::new(RuntimeConfigCache::new(ConfigStore::new(dir.join("config.json")))),
+            Arc::new(FakeSpeechEngine { events_out: Mutex::new(None) }), focus.clone(),
+            Arc::new(ObservedToolbar(visible_tx)), Arc::new(NoopToolsLauncher), None,
+            MaintenanceGate::new(dir.join("maintenance.lock")), None, toolbar_rx,
+        );
+        let (out_tx, _out_rx) = mpsc::channel(8);
+        let (ack, done) = oneshot::channel();
+        handle.tx.send(ActorMessage::RegisterPeer { peer_id: 1, client_pid: 101, thread_id: 1, out_tx, ack }).await.unwrap();
+        done.await.unwrap();
+        async fn command(handle: &SharedDaemonHandle, command: ClientCommand) {
+            let (ack, done) = oneshot::channel();
+            handle.tx.send(ActorMessage::PeerCommand { peer_id: 1, command, ack }).await.unwrap();
+            done.await.unwrap();
+        }
+        let selected = || ClientCommand::Selected { generation: 1 };
+        command(&handle, selected()).await;
+        assert!(*visible.borrow());
+        command(&handle, ClientCommand::Deselected { generation: 1 }).await;
+        assert!(!*visible.borrow());
+        assert_eq!(ToolbarAction::from_raw(2, 1), None); // Legacy STA must not undo deselection.
+        focus.0.store(2, Ordering::SeqCst);
+        command(&handle, selected()).await;
+        assert!(!*visible.borrow(), "same PID, wrong input thread");
+        focus.0.store(1, Ordering::SeqCst);
+        command(&handle, selected()).await;
+        assert!(*visible.borrow());
+        tokio::time::timeout(Duration::from_secs(3), visible.wait_for(|&show| !show)).await.unwrap().unwrap();
+        command(&handle, selected()).await;
+        assert!(*visible.borrow(), "fresh selection recovers after a missed callback");
+        focus.0.store(2, Ordering::SeqCst);
+        tokio::time::timeout(Duration::from_secs(1), visible.wait_for(|&show| !show)).await.unwrap().unwrap();
+        focus.0.store(1, Ordering::SeqCst);
+        command(&handle, selected()).await;
+        assert!(*visible.borrow());
+        handle.shutdown().await;
+        actor.await.unwrap();
+        let _ = std::fs::remove_dir_all(dir);
     }
 
     #[tokio::test]

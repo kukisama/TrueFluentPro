@@ -4,7 +4,7 @@
 
 namespace {
 using ToolbarCallback = void (WINAPI*)(int, int, void*);
-// Callback (kind, value, context): 1 toggle, 2 selection (0/1), 3 settings,
+// Callback (kind, value, context): 1 toggle, 3 settings,
 // 4 history consent (0/1), 5 open usage, 6 open language/translation.
 constexpr UINT BridgeUpdate  = WM_APP + 0x591;
 constexpr UINT BridgeClose   = WM_APP + 0x592;
@@ -13,21 +13,16 @@ class ToolbarBridge;
 std::mutex bridgesMutex;
 std::vector<ToolbarBridge*> bridges;
 
-class ToolbarBridge final : public ITfInputProcessorProfileActivationSink {
+class ToolbarBridge final {
     std::atomic<ULONG> refs{1};
     HMODULE module{};
     DWORD thread = GetCurrentThreadId();
     HWND dispatcher{};
     std::wstring windowClass;
-    bool registered = false, closing = false, running = false, suppressedByWindow = false;
+    bool registered = false, closing = false, running = false;
     VoiceToolbar toolbar;
     ToolbarCallback callback;
     void* context;
-    ComPtr<ITfThreadMgrEx> manager;
-    ComPtr<ITfInputProcessorProfileMgr> profiles;
-    ComPtr<ITfSource> source;
-    DWORD cookie = TF_INVALID_COOKIE;
-    TfClientId client = TF_CLIENTID_NULL;
     std::mutex updateMutex;
     struct { bool visible = false; int state = 0; bool stopped = false, error = false; } update;
     bool updatePosted = false;
@@ -54,52 +49,6 @@ class ToolbarBridge final : public ITfInputProcessorProfileActivationSink {
             if (!self->closing) self->toolbar.SetHistory(next.enabled, next.available);
             return 0;
         }
-        if (self && msg == WM_TIMER && w == 1) {
-            bool visible = false;
-            { std::lock_guard<std::mutex> guard(self->updateMutex); visible = self->update.visible; }
-            auto isOwnActive = [&]() -> bool {
-                if (!self->profiles) return false;
-                TF_INPUTPROCESSORPROFILE active{};
-                return self->profiles->GetActiveProfile(GUID_TFCAT_TIP_KEYBOARD, &active) == S_OK &&
-                    active.dwProfileType == TF_PROFILETYPE_INPUTPROCESSOR && active.langid == 0x0804 &&
-                    active.clsid == VoiceClsid && active.guidProfile == VoiceProfile;
-            };
-            if (visible && !self->closing) {
-                if (IsSuppressedWindow(GetForegroundWindow())) {
-                    self->suppressedByWindow = true;
-                    self->Notify(2, 0);
-                } else if (self->profiles && !isOwnActive()) {
-                    // 兜底核验：切换到搜狗/英文/微软拼音等输入法时，即使后台无焦点线程漏收 OnActivated，
-                    // 也立即隐藏悬浮条并停麦，防止与其他输入法状态栏同屏重叠。
-                    self->suppressedByWindow = false;
-                    self->Notify(2, 0);
-                }
-            } else if (!visible && !self->closing && !IsSuppressedWindow(GetForegroundWindow()) && isOwnActive()) {
-                // 登录启动时 TSF/前台窗口可能尚未就绪，一次性 timer 2 会错过首次激活。
-                // 常驻巡检必须同时负责 hidden -> visible，不能只在“曾被窗口抑制”时恢复。
-                self->suppressedByWindow = false;
-                self->Notify(2, 1);
-            }
-            return 0;
-        }
-        if (self && msg == WM_TIMER && w == 2) {
-            if (!self->closing && self->profiles) {
-                if (IsSuppressedWindow(GetForegroundWindow())) {
-                    self->suppressedByWindow = true;
-                } else {
-                    KillTimer(hwnd, 2);
-                    TF_INPUTPROCESSORPROFILE active{};
-                    if (self->profiles->GetActiveProfile(GUID_TFCAT_TIP_KEYBOARD, &active) == S_OK &&
-                        active.dwProfileType == TF_PROFILETYPE_INPUTPROCESSOR && active.langid == 0x0804 &&
-                        active.clsid == VoiceClsid && active.guidProfile == VoiceProfile) {
-                        self->Notify(2, 1);
-                    }
-                }
-            } else {
-                KillTimer(hwnd, 2);
-            }
-            return 0;
-        }
         if (self && msg == BridgeUpdate) {
             decltype(self->update) next;
             { std::lock_guard<std::mutex> guard(self->updateMutex); next = self->update; self->updatePosted = false; }
@@ -118,31 +67,8 @@ public:
     ~ToolbarBridge() { --ModuleObjects; }
     HMODULE Module() const { return module; }
 
-    STDMETHODIMP QueryInterface(REFIID id, void** out) override {
-        if (!out) return E_POINTER;
-        *out = nullptr;
-        if (id != IID_IUnknown && id != IID_ITfInputProcessorProfileActivationSink) return E_NOINTERFACE;
-        *out = static_cast<ITfInputProcessorProfileActivationSink*>(this);
-        AddRef();
-        return S_OK;
-    }
-    STDMETHODIMP_(ULONG) AddRef() override { return ++refs; }
-    STDMETHODIMP_(ULONG) Release() override { ULONG n = --refs; if (!n) delete this; return n; }
-
-    STDMETHODIMP OnActivated(DWORD type, LANGID language, REFCLSID clsid, REFGUID category,
-        REFGUID profile, HKL hkl, DWORD flags) override {
-        AddRef();
-        if ((flags & TF_IPSINK_FLAG_ACTIVE) &&
-            ((type == TF_PROFILETYPE_INPUTPROCESSOR && (category == GUID_TFCAT_TIP_KEYBOARD || category == GUID{}) &&
-                clsid != GUID{} && profile != GUID{} && language != 0) ||
-                (type == TF_PROFILETYPE_KEYBOARDLAYOUT && hkl))) {
-            const bool own = type == TF_PROFILETYPE_INPUTPROCESSOR && language == 0x0804 &&
-                clsid == VoiceClsid && profile == VoiceProfile;
-            Notify(2, own ? 1 : 0);
-        }
-        Release();
-        return S_OK;
-    }
+    ULONG AddRef() { return ++refs; }
+    ULONG Release() { ULONG n = --refs; if (!n) delete this; return n; }
 
     bool Create() {
         APTTYPE apartment{}; APTTYPEQUALIFIER qualifier{};
@@ -153,29 +79,19 @@ public:
         if (!RegisterClassW(&cls)) return false;
         registered = true;
         dispatcher = CreateWindowExW(0, cls.lpszClassName, L"", 0, 0, 0, 0, 0, HWND_MESSAGE, nullptr, ModuleInstance, this);
-        if (!dispatcher || !SetTimer(dispatcher, 1, 250, nullptr) || !toolbar.Create(ModuleInstance,
+        // Presentation only: a background STA can see a different active TSF profile
+        // from the actual foreground editor. Only the authenticated host can show us.
+        return dispatcher && toolbar.Create(ModuleInstance,
             [](void* ctx) { auto* self = static_cast<ToolbarBridge*>(ctx); self->Notify(1, 0); },
             this,
             [](void* ctx) { auto* self = static_cast<ToolbarBridge*>(ctx); self->Notify(3, 0); },
             [](void* ctx, bool enabled) { auto* self = static_cast<ToolbarBridge*>(ctx); self->Notify(4, enabled ? 1 : 0); },
             [](void* ctx) { auto* self = static_cast<ToolbarBridge*>(ctx); self->Notify(5, 0); },
-            [](void* ctx) { auto* self = static_cast<ToolbarBridge*>(ctx); self->Notify(6, 0); })) return false;
-        HRESULT hr = CoCreateInstance(CLSID_TF_ThreadMgr, nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(&manager));
-        if (SUCCEEDED(hr)) hr = manager->ActivateEx(&client, TF_TMAE_NOACTIVATETIP | TF_TMAE_NOACTIVATEKEYBOARDLAYOUT);
-        if (SUCCEEDED(hr)) hr = CoCreateInstance(CLSID_TF_InputProcessorProfiles, nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(&profiles));
-        if (SUCCEEDED(hr)) hr = manager.As(&source);
-        if (SUCCEEDED(hr)) hr = source->AdviseSink(IID_ITfInputProcessorProfileActivationSink,
-            static_cast<ITfInputProcessorProfileActivationSink*>(this), &cookie);
-        if (SUCCEEDED(hr)) SetTimer(dispatcher, 2, 150, nullptr);
-        return SUCCEEDED(hr);
+            [](void* ctx) { auto* self = static_cast<ToolbarBridge*>(ctx); self->Notify(6, 0); });
     }
 
     void Cleanup() {
         closing = true; callback = nullptr;
-        if (source && cookie != TF_INVALID_COOKIE) source->UnadviseSink(cookie);
-        cookie = TF_INVALID_COOKIE; source.Reset();
-        if (manager && client != TF_CLIENTID_NULL) manager->Deactivate();
-        client = TF_CLIENTID_NULL; manager.Reset(); profiles.Reset();
         toolbar.Destroy();
         {
             std::lock_guard<std::mutex> guard(updateMutex);
